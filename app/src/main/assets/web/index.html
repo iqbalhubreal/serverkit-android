@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#0F766E">
+<title>Serverkit</title>
+<link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<div id="app">
+  <header class="top" id="top"></header>
+  <div class="banner" id="banner" hidden></div>
+  <main id="main"></main>
+</div>
+<div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+<script src="js/app/01-util.js"></script>
+<script src="js/app/02-state.js"></script>
+<script src="js/app/03-engine-native.js"></script>
+<script src="js/app/04-controller.js"></script>
+<script src="js/app/05-views.js"></script>
+<script src="js/app/99-main.js"></script>
+</body>
+</html>

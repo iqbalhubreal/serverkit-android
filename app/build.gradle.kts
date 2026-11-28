@@ -1,0 +1,69 @@
+plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.android")
+}
+
+android {
+    namespace = "com.iqbalhub.serverkit"
+    compileSdk = 35
+
+    defaultConfig {
+        applicationId = "com.iqbalhub.serverkit"
+        minSdk = 26
+        targetSdk = 35
+        versionCode = 1
+        versionName = "1.0.0"
+    }
+
+    // Optional release signing: provide these environment variables (for example as CI secrets).
+    // Without them the release build is produced unsigned.
+    val ksFile = System.getenv("SERVERKIT_KEYSTORE")
+    if (ksFile != null && file(ksFile).exists()) {
+        signingConfigs {
+            create("release") {
+                storeFile = file(ksFile)
+                storePassword = System.getenv("SERVERKIT_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("SERVERKIT_KEY_ALIAS")
+                keyPassword = System.getenv("SERVERKIT_KEY_PASSWORD")
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro"
+            )
+            if (ksFile != null && file(ksFile).exists()) {
+                signingConfig = signingConfigs.getByName("release")
+            }
+        }
+    }
+
+    lint {
+        abortOnError = false
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    kotlinOptions {
+        jvmTarget = "17"
+    }
+}
+
+dependencies {
+    implementation("androidx.core:core-ktx:1.13.1")
+    implementation("androidx.appcompat:appcompat:1.7.0")
+    implementation("com.google.android.material:material:1.12.0")   // bottom sheet for the in-app browser
+    implementation("androidx.activity:activity-ktx:1.9.3")
+    implementation("androidx.webkit:webkit:1.12.1")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
+
+    implementation("org.nanohttpd:nanohttpd:2.3.1")                  // the embedded HTTP server
+    implementation("com.google.zxing:core:3.5.3")                    // QR codes for the Wi-Fi address
+}

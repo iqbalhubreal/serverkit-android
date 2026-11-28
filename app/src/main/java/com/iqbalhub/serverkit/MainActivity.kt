@@ -1,0 +1,150 @@
+package com.iqbalhub.serverkit
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.content.Intent
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.webkit.WebViewAssetLoader
+import com.iqbalhub.serverkit.bridge.BridgeHost
+import com.iqbalhub.serverkit.bridge.BrowserTabSpec
+import com.iqbalhub.serverkit.bridge.ServerkitBridge
+
+class MainActivity : AppCompatActivity(), BridgeHost {
+
+    private lateinit var webView: WebView
+    private lateinit var bridge: ServerkitBridge
+
+    private var folderCallback: ((Uri?) -> Unit)? = null
+    private var filesCallback: ((List<Uri>) -> Unit)? = null
+
+    private val folderLauncher =
+        registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+            val cb = folderCallback
+            folderCallback = null
+            cb?.invoke(uri)
+        }
+
+    private val filesLauncher =
+        registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+            val cb = filesCallback
+            filesCallback = null
+            cb?.invoke(uris ?: emptyList())
+        }
+
+    private val notificationLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { /* optional: servers run either way */ }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        // In a debuggable build, chrome://inspect can inspect the UI and the in-app browser pages.
+        if (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) {
+            WebView.setWebContentsDebuggingEnabled(true)
+        }
+
+        webView = WebView(this)
+        setContentView(webView)
+        // Targeting Android 15 draws edge-to-edge; keep the web UI clear of the system bars and cutouts.
+        ViewCompat.setOnApplyWindowInsetsListener(webView) { v, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+            v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            insets
+        }
+
+        bridge = ServerkitBridge(applicationContext, this)
+
+        val loader = WebViewAssetLoader.Builder()
+            .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(this))
+            .build()
+
+        webView.settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            allowFileAccess = false
+            allowContentAccess = false
+            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            setSupportZoom(false)
+            textZoom = 100
+        }
+        webView.webChromeClient = WebChromeClient()
+        webView.webViewClient = object : WebViewClient() {
+            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
+                loader.shouldInterceptRequest(request.url)
+
+            // The app UI is fully local: never navigate anywhere else.
+            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
+                request.url.host != WebViewAssetLoader.DEFAULT_DOMAIN
+        }
+        webView.addJavascriptInterface(bridge, "ServerkitNative")
+        webView.loadUrl("https://${WebViewAssetLoader.DEFAULT_DOMAIN}/assets/web/index.html")
+    }
+
+    override fun onDestroy() {
+        // Servers keep running (they belong to the process and the foreground service);
+        // only this screen detaches.
+        bridge.destroy()
+        webView.removeJavascriptInterface("ServerkitNative")
+        webView.destroy()
+        super.onDestroy()
+    }
+
+    // ------------------------------------------------------------------ BridgeHost
+
+    override fun runJs(js: String) {
+        webView.post { webView.evaluateJavascript(js, null) }
+    }
+
+    override fun pickFolder(callback: (Uri?) -> Unit) {
+        runOnUiThread {
+            folderCallback = callback
+            folderLauncher.launch(null)
+        }
+    }
+
+    override fun pickFiles(callback: (List<Uri>) -> Unit) {
+        runOnUiThread {
+            filesCallback = callback
+            filesLauncher.launch(arrayOf("*/*"))
+        }
+    }
+
+    override fun openBrowser(tabs: List<BrowserTabSpec>, selectId: String) {
+        runOnUiThread {
+            if (isFinishing || isDestroyed) return@runOnUiThread
+            val existing = supportFragmentManager.findFragmentByTag(BrowserSheet.TAG) as? BrowserSheet
+            if (existing != null && existing.isAdded) existing.sync(tabs, selectId)
+            else BrowserSheet.newInstance(tabs, selectId).show(supportFragmentManager, BrowserSheet.TAG)
+        }
+    }
+
+    override fun launch(intent: Intent) {
+        runOnUiThread { runCatching { startActivity(intent) } }
+    }
+
+    override fun requestNotificationPermission() {
+        if (Build.VERSION.SDK_INT < 33) return
+        runOnUiThread {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+    }
+
+    override fun onUiReady() { /* nothing to flush */ }
+}
