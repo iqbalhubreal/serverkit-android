@@ -269,8 +269,8 @@ class BrowserSheet : BottomSheetDialogFragment() {
         webChromeClient = object : WebChromeClient() {
             override fun onProgressChanged(view: WebView, newProgress: Int) {
                 if (tab !== current) return
-                progress.progress = newProgress
-                progress.visibility = if (newProgress in 1..99) View.VISIBLE else View.INVISIBLE
+                this@BrowserSheet.progress.progress = newProgress
+                this@BrowserSheet.progress.visibility = if (newProgress in 1..99) View.VISIBLE else View.INVISIBLE
             }
 
             override fun onReceivedTitle(view: WebView, title: String?) {
