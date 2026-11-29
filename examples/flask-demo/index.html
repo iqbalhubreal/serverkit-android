@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Serverkit + Flask</title>
+  <style>
+    :root { color-scheme: light dark; }
+    body { font: 16px/1.5 system-ui, sans-serif; margin: 0; padding: 16px; max-width: 520px; }
+    form { display: flex; gap: 8px; margin: 12px 0; }
+    input { flex: 1; padding: 10px; font: inherit; }
+    button { padding: 10px 14px; font: inherit; }
+    li { padding: 4px 0; }
+  </style>
+</head>
+<body>
+  <h1>Serverkit + Flask</h1>
+  <p id="hello">Asking Python…</p>
+  <form id="f"><input id="t" placeholder="Add a note" autocomplete="off"><button>Add</button></form>
+  <ul id="list"></ul>
+
+  <script>
+    var list = document.getElementById("list");
+    function show(notes) {
+      list.replaceChildren.apply(list, notes.map(function (n) {
+        var li = document.createElement("li"); li.textContent = n; return li;
+      }));
+    }
+    fetch("/api/hello").then(function (r) { return r.json(); })
+      .then(function (d) { document.getElementById("hello").textContent = d.msg; });
+    fetch("/api/notes").then(function (r) { return r.json(); }).then(show);
+    document.getElementById("f").addEventListener("submit", function (e) {
+      e.preventDefault();
+      var t = document.getElementById("t");
+      fetch("/api/notes", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: t.value }) })
+        .then(function (r) { return r.json(); }).then(show);
+      t.value = "";
+    });
+  </script>
+</body>
+</html>

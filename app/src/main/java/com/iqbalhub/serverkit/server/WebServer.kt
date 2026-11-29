@@ -4,6 +4,7 @@ import android.net.Uri
 import fi.iki.elonen.NanoHTTPD
 import fi.iki.elonen.NanoHTTPD.Response.Status
 import java.io.ByteArrayInputStream
+import java.io.DataInputStream
 import java.io.InputStream
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -31,10 +32,17 @@ class WebServer(
     port: Int,
     private val source: Source,
     private val options: ServerOptions,
+    private val python: PythonBackend? = null,
     private val log: RequestLogger
 ) : NanoHTTPD(hostname, port) {
 
     private class Reply(val resp: Response, val bytes: Long = 0)
+
+    /** Lets a WSGI app answer with any status code, not just the ones NanoHTTPD knows. */
+    private class CodeStatus(private val code: Int, private val reason: String) : Response.IStatus {
+        override fun getRequestStatus() = code
+        override fun getDescription() = "$code $reason"
+    }
 
     override fun serve(session: IHTTPSession): Response {
         val started = System.currentTimeMillis()
@@ -48,7 +56,8 @@ class WebServer(
         val resp = reply.resp
         if (options.cors) {
             resp.addHeader("Access-Control-Allow-Origin", "*")
-            resp.addHeader("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS")
+            resp.addHeader("Access-Control-Allow-Methods",
+                if (python != null) "GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS" else "GET, HEAD, OPTIONS")
             resp.addHeader("Access-Control-Allow-Headers", "*")
             resp.addHeader("Access-Control-Max-Age", "600")
         }
@@ -66,19 +75,32 @@ class WebServer(
     private fun handle(session: IHTTPSession, path: String): Reply {
         val method = session.method
         if (method == Method.OPTIONS) return Reply(newFixedLengthResponse(Status.NO_CONTENT, MIME_PLAINTEXT, ""))
-        if (method != Method.GET && method != Method.HEAD) {
+        val isRead = method == Method.GET || method == Method.HEAD
+        if (!isRead && python == null) {
             return Reply(text(Status.METHOD_NOT_ALLOWED, "405 Method not allowed"))
         }
         if (path.startsWith(INTERNAL)) return handleInternal(path)
 
         val segments = clean(path) ?: return Reply(text(Status.BAD_REQUEST, "400 Bad path"))
+
+        // Python mode: the app answers first. A 404 on a GET falls through to the static files, but only
+        // when such a file exists, so the app's own 404 (for example a JSON error from an API) still wins.
+        var pyReply: Reply? = null
+        if (python != null) {
+            val r = handlePython(session, path)
+            if (!isRead || r.resp.status.requestStatus != 404) return r
+            pyReply = r
+        }
+
         var node = source.resolve(segments)
 
         // Single-page apps: unknown "route-like" paths (no file extension) fall back to index.html.
         if (node == null && options.spa && !(segments.lastOrNull() ?: "").contains('.')) {
             node = source.resolve(listOf("index.html"))?.takeIf { !it.isDir }
         }
-        if (node == null) return Reply(text(Status.NOT_FOUND, "404 Not found\n$path"))
+        if (node == null) return pyReply ?: Reply(text(Status.NOT_FOUND, "404 Not found\n$path"))
+        // The app's source code is never served as a file.
+        if (python != null && !node.isDir && node.name.endsWith(".py", ignoreCase = true)) return pyReply!!
 
         if (node.isDir) {
             if (!path.endsWith("/")) {
@@ -95,6 +117,45 @@ class WebServer(
             return Reply(htmlResponse(Status.OK, bytes), bytes.size.toLong())
         }
         return serveFile(session, node)
+    }
+
+    // ------------------------------------------------------------------ python (WSGI)
+
+    private fun handlePython(session: IHTTPSession, path: String): Reply {
+        val len = session.headers["content-length"]?.toLongOrNull() ?: 0L
+        if (len > MAX_BODY) {
+            return Reply(newFixedLengthResponse(CodeStatus(413, "Payload Too Large"), "text/plain; charset=utf-8", "413 Request body too large"))
+        }
+        val body = ByteArray(len.toInt())
+        if (len > 0) DataInputStream(session.inputStream).readFully(body)
+
+        val r = python!!.handle(
+            session.method.name, path, session.queryParameterString ?: "",
+            session.headers, body, listeningPort, session.remoteIpAddress ?: ""
+        )
+        val mime = r.headers.firstOrNull { it.first.equals("content-type", ignoreCase = true) }?.second
+            ?: "application/octet-stream"
+        val resp = newFixedLengthResponse(CodeStatus(r.status, r.reason), mime, ByteArrayInputStream(r.body), r.body.size.toLong())
+
+        // NanoHTTPD keeps one value per header name. A repeated header (several Set-Cookie lines) would
+        // overwrite itself, so repeats are sent under differently-cased names; HTTP names are case-insensitive.
+        val count = HashMap<String, Int>()
+        for ((name, value) in r.headers) {
+            val lower = name.lowercase(Locale.US)
+            if (lower in DROPPED_HEADERS || lower == "content-type") continue
+            val n = (count[lower] ?: 0).also { count[lower] = it + 1 }
+            resp.addHeader(caseVariant(name, n), value)
+        }
+        return Reply(resp, r.body.size.toLong())
+    }
+
+    private fun caseVariant(name: String, n: Int): String {
+        if (n == 0) return name
+        val chars = name.toCharArray()
+        val letters = chars.indices.filter { chars[it].isLetter() }
+        val i = letters.getOrNull(n - 1) ?: return name
+        chars[i] = if (chars[i].isUpperCase()) chars[i].lowercaseChar() else chars[i].uppercaseChar()
+        return String(chars)
     }
 
     private fun serveFile(session: IHTTPSession, node: Node): Reply {
@@ -266,6 +327,8 @@ class WebServer(
     companion object {
         private const val INTERNAL = "/__serverkit"
         private const val MAX_INJECT = 5_000_000L
+        private const val MAX_BODY = 20_000_000L
+        private val DROPPED_HEADERS = setOf("content-length", "transfer-encoding", "connection", "keep-alive")
         private const val POLL_MS = 1500L
         private const val RELOAD_JS =
             "(function(){try{var e=new EventSource('/__serverkit/events');" +

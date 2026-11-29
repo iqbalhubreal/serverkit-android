@@ -19,6 +19,7 @@ class ServerConfig(
     var port: Int,
     var lan: Boolean = false,
     var autoPort: Boolean = true,
+    var python: Boolean = false,
     val options: ServerOptions = ServerOptions(),
     var rootType: String? = null,        // "folder" | "files" | null
     var rootName: String = "",
@@ -27,7 +28,7 @@ class ServerConfig(
 ) {
     fun toStorageJson(): JSONObject = JSONObject()
         .put("id", id).put("name", name).put("port", port).put("lan", lan).put("autoPort", autoPort)
-        .put("cors", options.cors).put("spa", options.spa)
+        .put("python", python).put("cors", options.cors).put("spa", options.spa)
         .put("liveReload", options.liveReload).put("listing", options.listing)
         .put("rootType", rootType ?: JSONObject.NULL).put("rootName", rootName)
         .put("treeUri", treeUri ?: JSONObject.NULL)
@@ -51,6 +52,7 @@ class ServerConfig(
                 port = o.optInt("port", 8080),
                 lan = o.optBoolean("lan", false),
                 autoPort = o.optBoolean("autoPort", true),
+                python = o.optBoolean("python", false),
                 options = opts,
                 rootType = if (o.isNull("rootType")) null else o.optString("rootType"),
                 rootName = o.optString("rootName", ""),
@@ -67,7 +69,15 @@ class ServerConfig(
  */
 class ServerManager private constructor(private val context: Context) {
 
-    private class Running(val server: WebServer, val port: Int, val urls: List<Pair<String, String>>)
+    private class Running(
+        val server: WebServer, val port: Int, val urls: List<Pair<String, String>>,
+        val backend: PythonBackend? = null
+    ) {
+        fun shutdown() {
+            server.stop()
+            backend?.close()
+        }
+    }
 
     private val prefs = context.getSharedPreferences("serverkit", Context.MODE_PRIVATE)
     private val configs = LinkedHashMap<String, ServerConfig>()
@@ -100,7 +110,7 @@ class ServerManager private constructor(private val context: Context) {
         val r = running[c.id]
         val o = JSONObject()
             .put("id", c.id).put("name", c.name).put("port", c.port)
-            .put("lan", c.lan).put("autoPort", c.autoPort)
+            .put("lan", c.lan).put("autoPort", c.autoPort).put("python", c.python)
             .put("cors", c.options.cors).put("spa", c.options.spa)
             .put("liveReload", c.options.liveReload).put("listing", c.options.listing)
             .put("root", c.rootJson())
@@ -148,6 +158,7 @@ class ServerManager private constructor(private val context: Context) {
         if (args.has("port")) c.port = args.optInt("port", c.port)
         if (args.has("lan")) c.lan = args.optBoolean("lan")
         if (args.has("autoPort")) c.autoPort = args.optBoolean("autoPort")
+        if (args.has("python") && !running.containsKey(c.id)) c.python = args.optBoolean("python")
         // These four are read on every request, so they apply to a running server immediately.
         if (args.has("cors")) c.options.cors = args.optBoolean("cors")
         if (args.has("spa")) c.options.spa = args.optBoolean("spa")
@@ -203,6 +214,12 @@ class ServerManager private constructor(private val context: Context) {
         val source = buildSource(c) ?: throw IllegalStateException("Choose a folder or files to serve first.")
         if (c.port !in 1024..65535) throw IllegalStateException("Port must be a number from 1024 to 65535.")
 
+        // Python mode: copy the folder, start the interpreter and import the app before binding a port,
+        // so a broken app.py is reported on the Start button instead of failing on the first request.
+        val backend = if (c.python) PythonBackend(context, c.id, source).also {
+            try { it.start() } catch (t: Throwable) { it.close(); throw t }
+        } else null
+
         val host = if (c.lan) null else "127.0.0.1"      // null = all network interfaces
         val usedHere = running.values.map { it.port }.toSet()
         val attempts = if (c.autoPort) 25 else 1
@@ -213,10 +230,10 @@ class ServerManager private constructor(private val context: Context) {
             val p = c.port + i
             if (p > 65535) break
             if (p in usedHere) {
-                if (!c.autoPort) throw IllegalStateException("Port $p is already used by another Serverkit server.")
+                if (!c.autoPort) { backend?.close(); throw IllegalStateException("Port $p is already used by another Serverkit server.") }
                 continue
             }
-            val server = WebServer(host, p, source, c.options) { method, path, status, ms, bytes, remote ->
+            val server = WebServer(host, p, source, c.options, backend) { method, path, status, ms, bytes, remote ->
                 emitter?.invoke("request", JSONObject()
                     .put("id", id).put("method", method).put("path", path).put("status", status)
                     .put("ms", ms).put("bytes", bytes).put("remote", remote))
@@ -231,6 +248,7 @@ class ServerManager private constructor(private val context: Context) {
             }
         }
         if (started == null) {
+            backend?.close()
             throw IllegalStateException(
                 if (c.autoPort) "No free port found from ${c.port} to ${minOf(65535, c.port + attempts - 1)}."
                 else "Port ${c.port} is already in use. Pick another port."
@@ -240,21 +258,21 @@ class ServerManager private constructor(private val context: Context) {
         val urls = ArrayList<Pair<String, String>>()
         urls.add("This phone" to "http://localhost:$chosen/")
         if (c.lan) ips().forEach { urls.add("Wi-Fi" to "http://$it:$chosen/") }
-        running[id] = Running(started, chosen, urls)
+        running[id] = Running(started, chosen, urls, backend)
         refreshService()
         return JSONObject().put("port", chosen).put("urls", urlsJson(urls))
     }
 
     @Synchronized
     fun stop(id: String) {
-        running.remove(id)?.server?.stop()
+        running.remove(id)?.shutdown()
         refreshService()
     }
 
     @Synchronized
     fun stopAll() {
         val ids = running.keys.toList()
-        ids.forEach { running.remove(it)?.server?.stop() }
+        ids.forEach { running.remove(it)?.shutdown() }
         refreshService()
         ids.forEach { emitter?.invoke("status", JSONObject().put("id", it).put("running", false)) }
     }

@@ -95,7 +95,7 @@ function hydrate(cfg){
 }
 
 function persist(s){
-  Engine.saveServer({ id: s.id, name: s.name, port: s.port, lan: s.lan, autoPort: s.autoPort,
+  Engine.saveServer({ id: s.id, name: s.name, port: s.port, lan: s.lan, autoPort: s.autoPort, python: s.python,
                       cors: s.cors, spa: s.spa, liveReload: s.liveReload, listing: s.listing }).catch(noop);
 }
 

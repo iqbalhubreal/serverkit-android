@@ -11,6 +11,25 @@ The UI is a web app (`app/src/main/assets/web`); the engine is native Kotlin. Th
 - Optional Wi-Fi sharing (off by default) with a QR code.
 - Foreground service keeps servers alive with the screen off; notification has "Stop all".
 
+## Python backend (Flask / WSGI)
+Turn on **Python backend** in a server's options. Serverkit runs `app.py` (or `main.py`, `server.py`, `wsgi.py`) from the folder, in-process, through [Chaquopy](https://chaquo.com/chaquopy/). The app must expose a WSGI callable named `app` (or `application`, or a `create_app()` function):
+
+```python
+from flask import Flask, jsonify
+app = Flask(__name__)
+
+@app.get("/api/hello")
+def hello(): return jsonify(msg="hi")
+```
+
+- The app answers first. If it returns 404 for a GET and a matching file exists in the folder, that file is served instead, so `index.html` and your API live on one origin (no CORS needed). `.py` files are never served.
+- GET, POST, PUT, PATCH, DELETE with bodies up to 20 MB. Responses are buffered (no streaming or websockets).
+- Editing a file in the folder reloads the app on the next request.
+- Python needs real paths, so the folder is copied into app storage (limit 5000 files / 200 MB; `.git`, `node_modules`, `venv` skipped). Files your app creates there (a SQLite database, uploads) survive re-syncs and are not written back to your folder.
+- Flask is bundled. Other packages: pure-Python ones can go in a `vendor/` (or `site-packages/`) folder next to `app.py`; anything with C extensions must be added to `chaquopy { pip { install(...) } }` in `app/build.gradle.kts` and the APK rebuilt. There is no `pip install` on the phone.
+- Put `app.run(...)` under `if __name__ == "__main__":`; it must not run on import.
+- Try it with `examples/flask-demo`.
+
 ## Build
 Open in Android Studio, or: `gradle assembleDebug` (Gradle 8.9, JDK 17). The Gradle wrapper jar is not included; run `gradle wrapper` once to create it.
 
@@ -21,6 +40,7 @@ Release signing is optional via env vars `SERVERKIT_KEYSTORE`, `SERVERKIT_KEYSTO
 
 ## Limits
 - Ports below 1024 are not possible on Android without root.
-- v1 serves static files only (no uploads, no HTTPS yet).
+- Static serving is GET/HEAD only; other methods need Python mode. No HTTPS yet.
+- Python mode adds roughly 10-15 MB per ABI (arm64-v8a and x86_64 only) and needs a build machine with Python 3 for Chaquopy's pip step.
 - Servers are plain HTTP; only turn on Wi-Fi sharing on networks you trust.
 - Folder listing/live reload on very large trees is capped (3000 entries scanned, `.git`/`node_modules` skipped).

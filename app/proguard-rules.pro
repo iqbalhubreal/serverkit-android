@@ -8,3 +8,7 @@
 -keep class fi.iki.elonen.** { *; }
 -dontwarn fi.iki.elonen.**
 -dontwarn javax.**
+
+# Chaquopy (embedded Python) calls into these by reflection.
+-keep class com.chaquo.python.** { *; }
+-dontwarn com.chaquo.python.**

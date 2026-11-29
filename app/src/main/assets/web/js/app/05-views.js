@@ -32,7 +32,7 @@ function renderMain(){
 }
 
 function switchRow(s, key, label, hint){
-  var disabled = (key === 'lan' || key === 'autoPort') && s.running;
+  var disabled = (key === 'lan' || key === 'autoPort' || key === 'python') && (s.running || s.starting);
   return h('label', { class: 'sw' + (disabled ? ' off' : '') },
     h('span', null, h('b', { text: label }), h('small', { text: hint })),
     h('input', { type: 'checkbox', role: 'switch', checked: s[key], disabled: disabled,
@@ -67,6 +67,7 @@ function serverCard(s){
     h('span', { class: 'meta', text: '1024 to 65535' }));
 
   var options = h('div', { class: 'opts' },
+    switchRow(s, 'python', 'Python backend (Flask / WSGI)', 'Runs app.py from the folder. Paths it does not handle still serve your files.'),
     switchRow(s, 'lan', 'Share on Wi-Fi', 'Let other devices on your network open it. Off = only this phone.'),
     switchRow(s, 'autoPort', 'Use next port if busy', 'Tries the following ports when this one is taken.'),
     switchRow(s, 'liveReload', 'Live reload', 'Pages reload when a file in the folder changes.'),

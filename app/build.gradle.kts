@@ -1,6 +1,16 @@
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
+    id("com.chaquo.python")
+}
+
+chaquopy {
+    defaultConfig {
+        version = "3.12"
+        pip {
+            install("flask")        // bundled so Flask apps work out of the box; add more pure-Python packages here
+        }
+    }
 }
 
 android {
@@ -13,6 +23,9 @@ android {
         targetSdk = 35
         versionCode = 1
         versionName = "1.0.0"
+
+        // Chaquopy ships one Python runtime per ABI; keep phones and the emulator.
+        ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
     }
 
     // Optional release signing: provide these environment variables (for example as CI secrets).
