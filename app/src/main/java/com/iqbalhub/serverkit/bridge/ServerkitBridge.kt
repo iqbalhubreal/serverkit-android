@@ -115,6 +115,7 @@ class ServerkitBridge(private val context: Context, private val host: BridgeHost
                 host.requestNotificationPermission()       // optional; the server runs either way
                 resolve(id, manager.start(args.optString("id")))
             }
+            "server.cancelStart" -> resolve(id, ok().put("cancelled", manager.cancelStart(args.optString("id"))))
             "server.stop" -> { manager.stop(args.optString("id")); resolve(id, ok()) }
 
             "browser.open" -> {

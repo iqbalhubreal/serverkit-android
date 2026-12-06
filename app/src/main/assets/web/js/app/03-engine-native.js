@@ -51,6 +51,7 @@ var Engine = (function(){
     pickFiles: function(id){ return call('server.pickFiles', { id: id }); },
     clearRoot: function(id){ return call('server.clearRoot', { id: id }); },
     startServer: function(id){ return call('server.start', { id: id }); },
+    cancelStart: function(id){ return call('server.cancelStart', { id: id }); },
     stopServer: function(id){ return call('server.stop', { id: id }); },
 
     openBrowser: function(tabs, selectId){ return call('browser.open', { tabs: tabs, selectId: selectId }); },

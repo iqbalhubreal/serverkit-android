@@ -72,6 +72,16 @@ var Actions = {
       changed();
     });
   },
+  cancelStart: function(id){
+    var s = serverById(id); if (!s || !s.starting) return;
+    s.error = ''; changed();
+    Engine.cancelStart(id).then(function(){
+      s.starting = false;
+      s.running = false;
+      s.error = 'Server start cancelled.';
+      changed();
+    }).catch(function(e){ toast(e.message || 'Could not cancel server start'); });
+  },
 
   // ---- opening ----
   openBrowser: function(selectId){

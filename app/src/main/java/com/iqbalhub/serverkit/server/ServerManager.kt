@@ -10,6 +10,7 @@ import java.io.IOException
 import java.net.Inet4Address
 import java.net.NetworkInterface
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.ConcurrentHashMap
 
 /** Saved settings of one server (what the user configured). */
@@ -82,6 +83,7 @@ class ServerManager private constructor(private val context: Context) {
     private val prefs = context.getSharedPreferences("serverkit", Context.MODE_PRIVATE)
     private val configs = LinkedHashMap<String, ServerConfig>()
     private val running = ConcurrentHashMap<String, Running>()
+    private val starting = ConcurrentHashMap<String, AtomicBoolean>()
 
     /** Set by the UI bridge while a screen is attached. */
     @Volatile var emitter: ((type: String, payload: JSONObject) -> Unit)? = null
@@ -206,62 +208,82 @@ class ServerManager private constructor(private val context: Context) {
 
     // ------------------------------------------------------------------ start / stop
 
-    @Synchronized
     fun start(id: String): JSONObject {
         val c = configs[id] ?: throw IllegalArgumentException("Server not found")
         running[id]?.let { return JSONObject().put("port", it.port).put("urls", urlsJson(it.urls)) }
+        val cancel = AtomicBoolean(false)
+        if (starting.putIfAbsent(id, cancel) != null) throw IllegalStateException("Server is already starting.")
 
-        val source = buildSource(c) ?: throw IllegalStateException("Choose a folder or files to serve first.")
-        if (c.port !in 1024..65535) throw IllegalStateException("Port must be a number from 1024 to 65535.")
+        try {
+            val source = buildSource(c) ?: throw IllegalStateException("Choose a folder or files to serve first.")
+            if (c.port !in 1024..65535) throw IllegalStateException("Port must be a number from 1024 to 65535.")
+            check(!cancel.get()) { "Server start cancelled." }
 
-        // Python mode: copy the folder, start the interpreter and import the app before binding a port,
-        // so a broken app.py is reported on the Start button instead of failing on the first request.
-        val backend = if (c.python) PythonBackend(context, c.id, source).also {
-            try { it.start() } catch (t: Throwable) { it.close(); throw t }
-        } else null
-
-        val host = if (c.lan) null else "127.0.0.1"      // null = all network interfaces
-        val usedHere = running.values.map { it.port }.toSet()
-        val attempts = if (c.autoPort) 25 else 1
-        var started: WebServer? = null
-        var chosen = -1
-
-        for (i in 0 until attempts) {
-            val p = c.port + i
-            if (p > 65535) break
-            if (p in usedHere) {
-                if (!c.autoPort) { backend?.close(); throw IllegalStateException("Port $p is already used by another Serverkit server.") }
-                continue
+            // Python mode: copy the folder, start the interpreter and import the app before binding a port,
+            // so a broken app.py is reported on the Start button instead of failing on the first request.
+            val backend = if (c.python) PythonBackend(context, c.id, source).also {
+                try { it.start() } catch (t: Throwable) { it.close(); throw t }
+            } else null
+            if (cancel.get()) {
+                backend?.close()
+                throw IllegalStateException("Server start cancelled.")
             }
-            val server = WebServer(host, p, source, c.options, backend) { method, path, status, ms, bytes, remote ->
-                emitter?.invoke("request", JSONObject()
-                    .put("id", id).put("method", method).put("path", path).put("status", status)
-                    .put("ms", ms).put("bytes", bytes).put("remote", remote))
+
+            val host = if (c.lan) null else "127.0.0.1"      // null = all network interfaces
+            val usedHere = running.values.map { it.port }.toSet()
+            val attempts = if (c.autoPort) 25 else 1
+            var started: WebServer? = null
+            var chosen = -1
+
+            for (i in 0 until attempts) {
+                check(!cancel.get()) { "Server start cancelled." }
+                val p = c.port + i
+                if (p > 65535) break
+                if (p in usedHere) {
+                    if (!c.autoPort) { backend?.close(); throw IllegalStateException("Port $p is already used by another Serverkit server.") }
+                    continue
+                }
+                val server = WebServer(host, p, source, c.options, backend) { method, path, status, ms, bytes, remote ->
+                    emitter?.invoke("request", JSONObject()
+                        .put("id", id).put("method", method).put("path", path).put("status", status)
+                        .put("ms", ms).put("bytes", bytes).put("remote", remote))
+                }
+                try {
+                    server.start(NanoHTTPD.SOCKET_READ_TIMEOUT, false)
+                    started = server
+                    chosen = p
+                    break
+                } catch (e: IOException) {
+                    // Port busy (maybe another app): try the next one if allowed.
+                }
             }
-            try {
-                server.start(NanoHTTPD.SOCKET_READ_TIMEOUT, false)
-                started = server
-                chosen = p
-                break
-            } catch (e: IOException) {
-                // Port busy (maybe another app): try the next one if allowed.
+            if (started == null) {
+                backend?.close()
+                throw IllegalStateException(
+                    if (c.autoPort) "No free port found from ${c.port} to ${minOf(65535, c.port + attempts - 1)}."
+                    else "Port ${c.port} is already in use. Pick another port."
+                )
             }
+
+            if (cancel.get()) {
+                started.stop()
+                backend?.close()
+                throw IllegalStateException("Server start cancelled.")
+            }
+            val runningServer = started
+                ?: throw IllegalStateException("Server did not start.")
+            val urls = ArrayList<Pair<String, String>>()
+            urls.add("This phone" to "http://localhost:$chosen/")
+            if (c.lan) ips().forEach { urls.add("Wi-Fi" to "http://$it:$chosen/") }
+            running[id] = Running(runningServer, chosen, urls, backend)
+            refreshService()
+            return JSONObject().put("port", chosen).put("urls", urlsJson(urls))
+        } finally {
+            starting.remove(id, cancel)
         }
-        if (started == null) {
-            backend?.close()
-            throw IllegalStateException(
-                if (c.autoPort) "No free port found from ${c.port} to ${minOf(65535, c.port + attempts - 1)}."
-                else "Port ${c.port} is already in use. Pick another port."
-            )
-        }
-
-        val urls = ArrayList<Pair<String, String>>()
-        urls.add("This phone" to "http://localhost:$chosen/")
-        if (c.lan) ips().forEach { urls.add("Wi-Fi" to "http://$it:$chosen/") }
-        running[id] = Running(started, chosen, urls, backend)
-        refreshService()
-        return JSONObject().put("port", chosen).put("urls", urlsJson(urls))
     }
+
+    fun cancelStart(id: String): Boolean = starting[id]?.let { it.set(true); true } ?: false
 
     @Synchronized
     fun stop(id: String) {

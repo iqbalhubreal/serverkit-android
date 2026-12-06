@@ -82,8 +82,9 @@ function serverCard(s){
 
   var startBtn = h('button', { class: 'btn ' + (s.running ? 'danger' : 'primary'), disabled: s.starting, onclick: function(){ Actions.toggle(s.id); } },
     s.starting ? 'Starting…' : s.running ? 'Stop server' : 'Start server');
+  var cancelBtn = s.starting ? h('button', { class: 'btn danger', onclick: function(){ Actions.cancelStart(s.id); } }, 'Cancel') : null;
 
-  var footer = h('div', { class: 'actions' }, startBtn,
+  var footer = h('div', { class: 'actions' }, startBtn, cancelBtn,
     !locked ? h('button', { class: 'btn ghost', onclick: function(){ if (confirm('Remove "' + s.name + '"?')) Actions.removeServer(s.id); } }, 'Remove') : null);
 
   return h('section', { class: 'card', 'data-id': s.id },

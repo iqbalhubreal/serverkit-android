@@ -10,6 +10,7 @@ The UI is a web app (`app/src/main/assets/web`); the engine is native Kotlin. Th
 - Static files: Range requests, `index.html`, folder listing, CORS, SPA fallback, live reload.
 - Optional Wi-Fi sharing (off by default) with a QR code.
 - Foreground service keeps servers alive with the screen off; notification has "Stop all".
+- A server which is still starting can be cancelled from its card before the port is bound.
 
 ## Python backend (Flask / WSGI)
 Turn on **Python backend** in a server's options. Serverkit runs `app.py` (or `main.py`, `server.py`, `wsgi.py`) from the folder, in-process, through [Chaquopy](https://chaquo.com/chaquopy/). The app must expose a WSGI callable named `app` (or `application`, or a `create_app()` function):
@@ -29,6 +30,14 @@ def hello(): return jsonify(msg="hi")
 - Flask is bundled. Other packages: pure-Python ones can go in a `vendor/` (or `site-packages/`) folder next to `app.py`; anything with C extensions must be added to `chaquopy { pip { install(...) } }` in `app/build.gradle.kts` and the APK rebuilt. There is no `pip install` on the phone.
 - Put `app.run(...)` under `if __name__ == "__main__":`; it must not run on import.
 - Try it with `examples/flask-demo`.
+
+## Native FFmpeg bridge
+
+The Android build includes the maintained FFmpegKit Android library and exposes it to Python as
+`serverkit_ffmpeg.run(args)`. This lets Python web apps perform native Android FFmpeg work without
+placing a Linux executable in the selected folder. The app currently includes arm64-v8a and
+x86_64 binaries through the FFmpeg dependency. The dependency is the LGPL variant; codec
+availability for H.264, HEVC, and AV1 encoding depends on the device's MediaCodec hardware.
 
 ## Build
 Open in Android Studio, or: `gradle assembleDebug` (Gradle 8.9, JDK 17). The Gradle wrapper jar is not included; run `gradle wrapper` once to create it.
