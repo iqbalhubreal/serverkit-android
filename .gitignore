@@ -10,3 +10,5 @@
 .cxx/
 *.keystore
 *.jks
+/app/src/main/jniLibs/
+/build/qjs/

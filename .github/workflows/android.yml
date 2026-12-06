@@ -21,6 +21,9 @@ jobs:
         with:
           gradle-version: "8.9"
 
+      - name: Build QuickJS (JavaScript runtime used by yt-dlp for YouTube challenges)
+        run: bash scripts/build-qjs.sh
+
       - name: Lint
         run: gradle lintDebug --stacktrace
 
@@ -29,6 +32,12 @@ jobs:
 
       - name: Build release APK (unsigned unless SERVERKIT_KEYSTORE secrets are provided)
         run: gradle assembleRelease --stacktrace
+
+      - name: Check that libqjs.so is in the APK
+        run: |
+          for apk in app/build/outputs/apk/debug/*.apk; do
+            unzip -l "$apk" | grep -E "lib/(arm64-v8a|x86_64)/libqjs\.so"
+          done
 
       - uses: actions/upload-artifact@v4
         with:

@@ -1,6 +1,7 @@
 package com.iqbalhub.serverkit.server
 
 import android.content.Context
+import android.system.Os
 import com.chaquo.python.PyException
 import com.chaquo.python.PyObject
 import com.chaquo.python.Python
@@ -36,6 +37,8 @@ class PythonBackend(
 
     /** Copies the folder, starts Python and imports the app. Throws a readable message on failure. */
     fun start() = synchronized(lock) {
+        // Python apps find libqjs.so (the bundled JavaScript runtime) here. Must be set before Python starts.
+        runCatching { Os.setenv("SERVERKIT_NATIVE_LIB_DIR", context.applicationInfo.nativeLibraryDir, true) }
         if (!Python.isStarted()) Python.start(AndroidPlatform(context))
         entry = ENTRIES.firstOrNull { source.resolve(listOf(it))?.isDir == false }
             ?: throw IllegalStateException("Python mode needs app.py (or main.py, server.py, wsgi.py) in the folder.")

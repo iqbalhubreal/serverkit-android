@@ -60,6 +60,16 @@ android {
         abortOnError = false
     }
 
+    packaging {
+        jniLibs {
+            // libqjs.so is really an executable (QuickJS, built by scripts/build-qjs.sh). Android only runs
+            // it if the installer extracts it into the native library directory instead of mapping it
+            // straight out of the APK.
+            useLegacyPackaging = true
+            keepDebugSymbols += "**/libqjs.so"    // already stripped by the build script
+        }
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

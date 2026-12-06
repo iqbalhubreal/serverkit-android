@@ -31,6 +31,15 @@ def hello(): return jsonify(msg="hi")
 - Put `app.run(...)` under `if __name__ == "__main__":`; it must not run on import.
 - Try it with `examples/flask-demo`.
 
+## JavaScript runtime (QuickJS) for yt-dlp
+
+Python apps that use yt-dlp need a JavaScript runtime to solve YouTube's signature challenges. Android only runs executables from an app's native library directory, so Serverkit ships [QuickJS-ng](https://github.com/quickjs-ng/quickjs) (MIT licence) as `libqjs.so` in `jniLibs`:
+
+- `scripts/build-qjs.sh` cross-compiles it with the Android NDK for arm64-v8a and x86_64 (16 KB page aligned). CI runs it before the Gradle build; locally run `bash scripts/build-qjs.sh` once (needs the NDK, cmake and git).
+- `packaging { jniLibs { useLegacyPackaging = true } }` makes Android extract it so it can be executed.
+- Python code finds it through the `SERVERKIT_NATIVE_LIB_DIR` environment variable (set in `PythonBackend`) or `Python.getPlatform().getApplication()`, and passes `{"quickjs": {"path": ...}}` to yt-dlp's `js_runtimes` option.
+- The clipper's `/health` page runs a self-test (`libqjs.so -e "console.log(6*7)"`) so you can see whether the phone lets it run.
+
 ## Native FFmpeg bridge
 
 The Android build includes the maintained FFmpegKit Android library and exposes it to Python as
