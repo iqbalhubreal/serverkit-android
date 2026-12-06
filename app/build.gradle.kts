@@ -80,5 +80,6 @@ dependencies {
     implementation("org.nanohttpd:nanohttpd:2.3.1")                  // the embedded HTTP server
     implementation("com.google.zxing:core:3.5.3")                    // QR codes for the Wi-Fi address
     // Maintained Android FFmpegKit fork; the Python bridge calls this API in-process.
-    implementation("dev.ffmpegkit-maintained:ffmpeg-kit-full:8.1.7")
-}
+	    implementation("dev.ffmpegkit-maintained:ffmpeg-kit-full:8.1.7")
+	    implementation("com.arthenica:smart-exception-java:0.2.1")
+	}
