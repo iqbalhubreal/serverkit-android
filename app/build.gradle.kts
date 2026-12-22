@@ -21,7 +21,7 @@ android {
         applicationId = "com.iqbalhub.serverkit"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
+        versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
         versionName = "1.0.0"
 
         // Chaquopy ships one Python runtime per ABI; keep phones and the emulator.
