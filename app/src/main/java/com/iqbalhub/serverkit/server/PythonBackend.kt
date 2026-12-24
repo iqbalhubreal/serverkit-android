@@ -20,6 +20,9 @@ class PyResponse(val status: Int, val reason: String, val headers: List<Pair<Str
  * Python needs real file paths, but the picked folder only offers content:// URIs, so the folder is
  * copied into app storage first and re-copied when something in it changes. Files the app writes itself
  * (a SQLite database, uploads) are left alone when the folder is re-synced.
+ *
+ * The list of synced relative paths is persisted outside the app folder so files removed from the
+ * source folder while Serverkit was closed are cleaned up on the next start/sync.
  */
 class PythonBackend(
     private val context: Context,
@@ -27,7 +30,9 @@ class PythonBackend(
     private val source: Source
 ) : Closeable {
 
-    private val dir = File(context.filesDir, "python/$key")
+    private val baseDir = File(context.filesDir, "python")
+    private val dir = File(baseDir, key)
+    private val manifestFile = File(baseDir, ".$key.synced.json")
     private val lock = Any()
     private val synced = HashSet<String>()          // relative paths copied from the source last time
     private var entry = ""
@@ -42,6 +47,7 @@ class PythonBackend(
         if (!Python.isStarted()) Python.start(AndroidPlatform(context))
         entry = ENTRIES.firstOrNull { source.resolve(listOf(it))?.isDir == false }
             ?: throw IllegalStateException("Python mode needs app.py (or main.py, server.py, wsgi.py) in the folder.")
+        loadManifest()
         sync()
         load()
         signature = runCatching { source.signature() }.getOrDefault(0L)
@@ -134,6 +140,33 @@ class PythonBackend(
         for (old in synced - seen) File(dir, old).takeIf { it.canonicalPath.startsWith(root) }?.delete()
         synced.clear()
         synced.addAll(seen)
+        saveManifest()
+    }
+
+    private fun loadManifest() {
+        synced.clear()
+        runCatching {
+            if (!manifestFile.isFile) return
+            val arr = JSONArray(manifestFile.readText(Charsets.UTF_8))
+            for (i in 0 until arr.length()) {
+                val rel = arr.optString(i)
+                if (rel.isNotEmpty()) synced.add(rel)
+            }
+        }
+    }
+
+    private fun saveManifest() {
+        runCatching {
+            baseDir.mkdirs()
+            val arr = JSONArray()
+            synced.sorted().forEach { arr.put(it) }
+            val tmp = File(baseDir, ".$key.synced.json.tmp")
+            tmp.writeText(arr.toString(), Charsets.UTF_8)
+            if (!tmp.renameTo(manifestFile)) {
+                manifestFile.writeText(arr.toString(), Charsets.UTF_8)
+                tmp.delete()
+            }
+        }
     }
 
     private fun error(message: String) = PyResponse(

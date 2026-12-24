@@ -5,6 +5,7 @@ import fi.iki.elonen.NanoHTTPD
 import fi.iki.elonen.NanoHTTPD.Response.Status
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.InputStream
 import java.text.SimpleDateFormat
@@ -29,6 +30,7 @@ typealias RequestLogger = (method: String, path: String, status: Int, ms: Long, 
  *  - optional CORS, Cross-Origin Isolation (COOP/COEP for SharedArrayBuffer/WASM threads)
  *  - optional per-folder serverkit.json (headers, redirects, mimeTypes, cors/spa/coi overrides)
  *  - single-page-app fallback, live reload (Server-Sent Events)
+ *  - blocks dotfiles (except /.well-known), serverkit.json, and Python bytecode/source files
  *  - rejects ".." paths; only reads files that belong to [source]
  */
 class WebServer(
@@ -52,6 +54,8 @@ class WebServer(
         val spa: Boolean? = null,
         val coi: Boolean? = null
     )
+
+    private class PayloadTooLargeException : RuntimeException("Request body too large")
 
     @Volatile private var cachedConfig = FolderConfig()
     @Volatile private var lastConfigCheck = 0L
@@ -193,6 +197,11 @@ class WebServer(
             pyReply = r
         }
 
+        // Never expose dotfiles (except /.well-known), serverkit.json, or Python internals as static files.
+        if (isBlockedPath(segments)) {
+            return pyReply ?: Reply(text(Status.NOT_FOUND, "404 Not found\n$path"))
+        }
+
         var node = source.resolve(segments)
         val spaEnabled = cfg.spa ?: options.spa
 
@@ -201,8 +210,8 @@ class WebServer(
             node = source.resolve(listOf("index.html"))?.takeIf { !it.isDir }
         }
         if (node == null) return pyReply ?: Reply(text(Status.NOT_FOUND, "404 Not found\n$path"))
-        // The app's source code is never served as a file.
-        if (python != null && !node.isDir && node.name.endsWith(".py", ignoreCase = true)) return pyReply!!
+        // The app's source/bytecode files are never served as static files.
+        if (!node.isDir && isBlockedFile(node.name)) return pyReply ?: Reply(text(Status.NOT_FOUND, "404 Not found\n$path"))
 
         if (node.isDir) {
             if (!path.endsWith("/")) {
@@ -224,12 +233,20 @@ class WebServer(
     // ------------------------------------------------------------------ python (WSGI)
 
     private fun handlePython(session: IHTTPSession, path: String): Reply {
-        val len = session.headers["content-length"]?.toLongOrNull() ?: 0L
-        if (len > MAX_BODY) {
+        val transferEncoding = session.headers["transfer-encoding"].orEmpty()
+        val body = try {
+            if (transferEncoding.contains("chunked", ignoreCase = true)) {
+                readChunked(session.inputStream, MAX_BODY)
+            } else {
+                val len = session.headers["content-length"]?.toLongOrNull() ?: 0L
+                if (len > MAX_BODY) throw PayloadTooLargeException()
+                val buf = ByteArray(len.toInt())
+                if (len > 0) DataInputStream(session.inputStream).readFully(buf)
+                buf
+            }
+        } catch (_: PayloadTooLargeException) {
             return Reply(newFixedLengthResponse(CodeStatus(413, "Payload Too Large"), "text/plain; charset=utf-8", "413 Request body too large"))
         }
-        val body = ByteArray(len.toInt())
-        if (len > 0) DataInputStream(session.inputStream).readFully(body)
 
         val r = python!!.handle(
             session.method.name, path, session.queryParameterString ?: "",
@@ -249,6 +266,52 @@ class WebServer(
             resp.addHeader(caseVariant(name, n), value)
         }
         return Reply(resp, r.body.size.toLong())
+    }
+
+    /** Decodes an HTTP/1.1 Transfer-Encoding: chunked stream up to [maxBytes]. */
+    private fun readChunked(input: InputStream, maxBytes: Long): ByteArray {
+        val out = ByteArrayOutputStream()
+        var total = 0L
+        val lineBuf = ByteArrayOutputStream()
+
+        fun readLine(): String? {
+            lineBuf.reset()
+            while (true) {
+                val b = input.read()
+                if (b == -1) return if (lineBuf.size() == 0) null else lineBuf.toString("US-ASCII")
+                if (b == '\n'.code) break
+                if (b != '\r'.code) lineBuf.write(b)
+                if (lineBuf.size() > 4096) throw IllegalArgumentException("Chunk header too long")
+            }
+            return lineBuf.toString("US-ASCII")
+        }
+
+        val tmp = ByteArray(8192)
+        while (true) {
+            val sizeLine = readLine() ?: break
+            val hex = sizeLine.substringBefore(';').trim()
+            if (hex.isEmpty()) continue
+            val chunkSize = hex.toLongOrNull(16) ?: throw IllegalArgumentException("Invalid chunk size: $hex")
+            if (chunkSize == 0L) {
+                // Consume trailing headers up to empty line.
+                while (true) {
+                    val trailer = readLine() ?: break
+                    if (trailer.isEmpty()) break
+                }
+                break
+            }
+            total += chunkSize
+            if (total > maxBytes) throw PayloadTooLargeException()
+            var remaining = chunkSize
+            while (remaining > 0) {
+                val n = input.read(tmp, 0, minOf(tmp.size.toLong(), remaining).toInt())
+                if (n <= 0) throw IllegalArgumentException("Unexpected EOF in chunked body")
+                out.write(tmp, 0, n)
+                remaining -= n
+            }
+            readLine() // consume CRLF after chunk payload
+        }
+        return out.toByteArray()
     }
 
     private fun caseVariant(name: String, n: Int): String {
@@ -373,6 +436,22 @@ class WebServer(
 
     // ------------------------------------------------------------------ helpers
 
+    private fun isBlockedPath(segments: List<String>): Boolean {
+        for ((i, seg) in segments.withIndex()) {
+            if (seg.startsWith(".") && !(i == 0 && seg == ".well-known")) return true
+            if (python != null && seg == "__pycache__") return true
+        }
+        return false
+    }
+
+    private fun isBlockedFile(name: String): Boolean {
+        val lower = name.lowercase(Locale.US)
+        if (lower == CONFIG_FILE) return true
+        if (lower.startsWith(".")) return true
+        if (python != null && (lower.endsWith(".py") || lower.endsWith(".pyc") || lower.endsWith(".pyo"))) return true
+        return false
+    }
+
     private fun clean(path: String): List<String>? {
         if (path.indexOf('\u0000') >= 0 || path.indexOf('\\') >= 0) return null
         val parts = path.split('/').filter { it.isNotEmpty() && it != "." }
@@ -399,7 +478,17 @@ class WebServer(
     private fun esc(s: String) = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
 
     private fun listing(path: String, dir: Node, isRoot: Boolean): String {
-        val items = source.children(dir).sortedWith(compareBy<Node>({ !it.isDir }, { it.name.lowercase() }))
+        val items = source.children(dir)
+            .filter { n ->
+                if (n.isDir) {
+                    if (n.name.startsWith(".") && !(isRoot && n.name == ".well-known")) return@filter false
+                    if (python != null && n.name == "__pycache__") return@filter false
+                    true
+                } else {
+                    !isBlockedFile(n.name)
+                }
+            }
+            .sortedWith(compareBy<Node>({ !it.isDir }, { it.name.lowercase() }))
         val sb = StringBuilder()
         sb.append("<!DOCTYPE html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">")
         sb.append("<title>Index of ").append(esc(path)).append("</title><style>")
