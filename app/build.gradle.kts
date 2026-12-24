@@ -23,17 +23,10 @@ android {
         targetSdk = 35
         versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
         versionName = System.getenv("SERVERKIT_VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "1.0.0"
-    }
 
-    // Separate APKs per ABI so phones don't download both Python + FFmpeg + QuickJS runtimes.
-    // Note: do not combine splits.abi with defaultConfig.ndk.abiFilters.
-    splits {
-        abi {
-            isEnable = true
-            reset()
-            include("arm64-v8a", "x86_64")
-            isUniversalApk = false
-        }
+        // Chaquopy requires ndk.abiFilters and cannot be combined with splits.abi.
+        // Keep arm64-v8a (phones) and x86_64 (emulators).
+        ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
     }
 
     // Optional release signing: provide these environment variables (for example as CI secrets).
