@@ -6,6 +6,7 @@ import android.net.Uri
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import android.webkit.MimeTypeMap
+import java.io.File
 import java.io.FileInputStream
 import java.io.FileNotFoundException
 import java.io.InputStream
@@ -19,10 +20,10 @@ class Node(
     val lastModified: Long,
     val mime: String,
     val uri: Uri?,        // files: where to read the bytes
-    val docId: String?    // tree folders: id used to list children
+    val docId: String?    // tree folders: id used to list children; local folders: absolute path
 )
 
-/** Something a server can serve: a picked folder tree, or a handful of picked files. */
+/** Something a server can serve: a picked folder tree, a handful of picked files, or a local app folder. */
 interface Source {
     val label: String
     val root: Node
@@ -274,5 +275,99 @@ class FilesSource(
         var h = 7L
         files.forEach { h = 31 * h + it.name.hashCode(); h = 31 * h + it.size; h = 31 * h + it.lastModified }
         return h
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+
+/** A real directory inside app storage (used for imported ZIP projects and starter templates). */
+class LocalDirSource(
+    private val baseDir: File,
+    override val label: String
+) : Source {
+    private val rootCanonical = baseDir.canonicalPath + File.separator
+    override val root = Node(label, true, 0, baseDir.lastModified(), "", null, baseDir.absolutePath)
+
+    private fun toNode(f: File): Node = Node(
+        name = f.name,
+        isDir = f.isDirectory,
+        size = if (f.isFile) f.length() else 0L,
+        lastModified = f.lastModified(),
+        mime = if (f.isDirectory) "" else Mime.forName(f.name),
+        uri = null,
+        docId = f.absolutePath
+    )
+
+    override fun children(dir: Node): List<Node> {
+        val f = dir.docId?.let { File(it) } ?: return emptyList()
+        if (!f.isDirectory) return emptyList()
+        return f.listFiles()?.map { toNode(it) } ?: emptyList()
+    }
+
+    override fun resolve(segments: List<String>): Node? {
+        if (segments.isEmpty()) return root
+        var cur = baseDir
+        for (seg in segments) cur = File(cur, seg)
+        val canon = cur.canonicalPath
+        if (canon != baseDir.canonicalPath && !canon.startsWith(rootCanonical)) return null
+        if (!cur.exists()) return null
+        return toNode(cur)
+    }
+
+    override fun open(node: Node, start: Long, length: Long): InputStream {
+        val f = node.docId?.let { File(it) } ?: throw FileNotFoundException(node.name)
+        val canon = f.canonicalPath
+        if (!canon.startsWith(rootCanonical) || !f.isFile) throw FileNotFoundException(node.name)
+        val fis = FileInputStream(f)
+        try {
+            if (start > 0) fis.channel.position(start)
+        } catch (t: Throwable) {
+            runCatching { fis.close() }
+            throw t
+        }
+        return object : InputStream() {
+            private var remaining = length
+
+            override fun read(): Int {
+                if (remaining <= 0) return -1
+                val b = fis.read()
+                if (b >= 0) remaining--
+                return b
+            }
+
+            override fun read(b: ByteArray, off: Int, len: Int): Int {
+                if (remaining <= 0) return -1
+                val n = fis.read(b, off, minOf(len.toLong(), remaining).toInt())
+                if (n > 0) remaining -= n
+                return n
+            }
+
+            override fun close() {
+                fis.close()
+            }
+        }
+    }
+
+    override fun signature(limit: Int): Long {
+        var h = 1125899906842597L
+        var count = 0
+        val queue = ArrayDeque<File>()
+        queue.add(baseDir)
+        while (queue.isNotEmpty() && count < limit) {
+            val d = queue.removeFirst()
+            for (f in d.listFiles() ?: emptyArray()) {
+                if (f.isDirectory && f.name in SKIP_DIRS) continue
+                h = 31 * h + f.name.hashCode()
+                h = 31 * h + (if (f.isFile) f.length() else 0L)
+                h = 31 * h + f.lastModified()
+                if (f.isDirectory) queue.add(f)
+                if (++count >= limit) break
+            }
+        }
+        return h
+    }
+
+    companion object {
+        private val SKIP_DIRS = setOf(".git", "node_modules", ".idea", ".gradle", "__pycache__")
     }
 }

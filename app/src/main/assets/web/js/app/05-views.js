@@ -24,9 +24,12 @@ function renderMain(){
   if (!S.servers.length) {
     kids.push(h('section', { class: 'card center' },
       h('h2', null, 'No servers yet'),
-      h('p', { class: 'muted' }, 'Add a server, pick a folder with your website, and start it. Add more servers to run several ports at once.')));
+      h('p', { class: 'muted' }, 'Add a server, pick a folder, import a ZIP, or start from a template. Add more servers to run several ports at once.')));
   }
   kids.push(h('button', { class: 'btn primary wide', onclick: Actions.addServer }, icon('plus'), ' Add server'));
+  kids.push(h('div', { class: 'actions' },
+    h('button', { class: 'btn ghost small', onclick: Actions.exportConfigs }, 'Export configs'),
+    h('button', { class: 'btn ghost small', onclick: Actions.importConfigs }, 'Import configs')));
   main.replaceChildren(h('div', { class: 'stack' }, kids));
   renderLogs();
 }
@@ -42,6 +45,9 @@ function switchRow(s, key, label, hint){
 function serverCard(s){
   var locked = s.running || s.starting;
   var rootLabel = s.root ? s.root.name : 'Nothing selected';
+  var rootMeta = !s.root ? 'Pick a folder, ZIP, or starter template' :
+    s.root.type === 'files' ? 'Individual files' :
+    s.root.type === 'local' ? 'App storage project' : 'Folder';
 
   var head = h('div', { class: 'card-head' },
     h('input', { class: 'title-input', type: 'text', value: s.name, maxlength: '40', 'aria-label': 'Server name',
@@ -52,12 +58,19 @@ function serverCard(s){
     h('div', { class: 'badge' }, icon(s.root && s.root.type === 'files' ? 'file' : 'folder')),
     h('div', { class: 'grow' },
       h('div', { class: 'name', text: rootLabel }),
-      h('div', { class: 'meta', text: s.root ? (s.root.type === 'files' ? 'Individual files' : 'Folder') : 'Pick what this server should serve' })),
+      h('div', { class: 'meta', text: rootMeta })),
     s.root && !locked ? h('button', { class: 'icon-btn', 'aria-label': 'Clear selection', onclick: function(){ Actions.clearRoot(s.id); } }, icon('trash')) : null);
 
   var pickers = h('div', { class: 'actions' },
     h('button', { class: 'btn', disabled: locked, onclick: function(){ Actions.pickFolder(s.id); } }, icon('folder'), ' Choose folder'),
-    h('button', { class: 'btn ghost', disabled: locked, onclick: function(){ Actions.pickFiles(s.id); } }, icon('file'), ' Choose files'));
+    h('button', { class: 'btn ghost', disabled: locked, onclick: function(){ Actions.pickFiles(s.id); } }, icon('file'), ' Choose files'),
+    h('button', { class: 'btn ghost', disabled: locked, onclick: function(){ Actions.importZip(s.id); } }, 'Import ZIP'));
+
+  var templates = !locked ? h('div', { class: 'actions' },
+    h('span', { class: 'meta', text: 'Templates:' }),
+    h('button', { class: 'btn ghost small', onclick: function(){ Actions.createTemplate(s.id, 'html'); } }, 'HTML'),
+    h('button', { class: 'btn ghost small', onclick: function(){ Actions.createTemplate(s.id, 'wasm'); } }, 'WASM'),
+    h('button', { class: 'btn ghost small', onclick: function(){ Actions.createTemplate(s.id, 'flask'); } }, 'Flask')) : null;
 
   var portRow = h('div', { class: 'field' },
     h('label', { for: 'port-' + s.id, text: 'Port' }),
@@ -89,7 +102,7 @@ function serverCard(s){
     !locked ? h('button', { class: 'btn ghost', onclick: function(){ if (confirm('Remove "' + s.name + '"?')) Actions.removeServer(s.id); } }, 'Remove') : null);
 
   return h('section', { class: 'card', 'data-id': s.id },
-    head, source, pickers, optionsBlock, footer,
+    head, source, pickers, templates, optionsBlock, footer,
     s.error ? h('p', { class: 'error', role: 'alert', text: s.error }) : null,
     s.running ? runningBlock(s) : null);
 }

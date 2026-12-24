@@ -6,12 +6,13 @@ import com.iqbalhub.serverkit.service.ServerService
 import fi.iki.elonen.NanoHTTPD
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 import java.io.IOException
 import java.net.Inet4Address
 import java.net.NetworkInterface
 import java.util.UUID
-import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** Saved settings of one server (what the user configured). */
 class ServerConfig(
@@ -22,10 +23,11 @@ class ServerConfig(
     var autoPort: Boolean = true,
     var python: Boolean = false,
     val options: ServerOptions = ServerOptions(),
-    var rootType: String? = null,        // "folder" | "files" | null
+    var rootType: String? = null,        // "folder" | "files" | "local" | null
     var rootName: String = "",
     var treeUri: String? = null,
-    var fileUris: List<String> = emptyList()
+    var fileUris: List<String> = emptyList(),
+    var localPath: String? = null
 ) {
     fun toStorageJson(): JSONObject = JSONObject()
         .put("id", id).put("name", name).put("port", port).put("lan", lan).put("autoPort", autoPort)
@@ -35,6 +37,7 @@ class ServerConfig(
         .put("rootType", rootType ?: JSONObject.NULL).put("rootName", rootName)
         .put("treeUri", treeUri ?: JSONObject.NULL)
         .put("fileUris", JSONArray(fileUris))
+        .put("localPath", localPath ?: JSONObject.NULL)
 
     fun rootJson(): Any = if (rootType == null) JSONObject.NULL else
         JSONObject().put("type", rootType).put("name", rootName).put("count", fileUris.size)
@@ -50,7 +53,7 @@ class ServerConfig(
             }
             val files = o.optJSONArray("fileUris")
             return ServerConfig(
-                id = o.getString("id"),
+                id = o.optString("id").ifBlank { UUID.randomUUID().toString().take(8) },
                 name = o.optString("name", "Server"),
                 port = o.optInt("port", 8080),
                 lan = o.optBoolean("lan", false),
@@ -60,7 +63,8 @@ class ServerConfig(
                 rootType = if (o.isNull("rootType")) null else o.optString("rootType"),
                 rootName = o.optString("rootName", ""),
                 treeUri = if (o.isNull("treeUri")) null else o.optString("treeUri"),
-                fileUris = if (files == null) emptyList() else List(files.length()) { files.getString(it) }
+                fileUris = if (files == null) emptyList() else List(files.length()) { files.getString(it) },
+                localPath = if (o.isNull("localPath")) null else o.optString("localPath")
             )
         }
     }
@@ -183,7 +187,7 @@ class ServerManager private constructor(private val context: Context) {
     @Synchronized
     fun setRootFolder(id: String, treeUri: Uri, name: String): JSONObject {
         val c = editable(id)
-        c.rootType = "folder"; c.rootName = name; c.treeUri = treeUri.toString(); c.fileUris = emptyList()
+        c.rootType = "folder"; c.rootName = name; c.treeUri = treeUri.toString(); c.fileUris = emptyList(); c.localPath = null
         persist()
         return JSONObject().put("root", c.rootJson())
     }
@@ -191,17 +195,61 @@ class ServerManager private constructor(private val context: Context) {
     @Synchronized
     fun setRootFiles(id: String, uris: List<Uri>): JSONObject {
         val c = editable(id)
-        c.rootType = "files"; c.treeUri = null; c.fileUris = uris.map { it.toString() }
+        c.rootType = "files"; c.treeUri = null; c.fileUris = uris.map { it.toString() }; c.localPath = null
         c.rootName = if (uris.size == 1) "1 file" else "${uris.size} files"
         persist()
         return JSONObject().put("root", c.rootJson())
     }
 
     @Synchronized
+    fun setRootLocal(id: String, dir: File, name: String, enablePython: Boolean = false): JSONObject {
+        val c = editable(id)
+        c.rootType = "local"; c.rootName = name; c.treeUri = null; c.fileUris = emptyList(); c.localPath = dir.absolutePath
+        if (enablePython) c.python = true
+        persist()
+        return JSONObject().put("root", c.rootJson()).put("python", c.python)
+    }
+
+    @Synchronized
     fun clearRoot(id: String) {
         val c = editable(id)
-        c.rootType = null; c.rootName = ""; c.treeUri = null; c.fileUris = emptyList()
+        c.rootType = null; c.rootName = ""; c.treeUri = null; c.fileUris = emptyList(); c.localPath = null
         persist()
+    }
+
+    // ------------------------------------------------------------------ export / import
+
+    @Synchronized
+    fun exportConfigs(): String {
+        val arr = JSONArray()
+        configs.values.forEach { arr.put(it.toStorageJson()) }
+        return JSONObject().put("app", "serverkit").put("version", 1).put("servers", arr).toString(2)
+    }
+
+    @Synchronized
+    fun importConfigs(rawJson: String): Int {
+        val trimmed = rawJson.trim()
+        val arr = if (trimmed.startsWith("[")) {
+            JSONArray(trimmed)
+        } else {
+            val o = JSONObject(trimmed)
+            o.optJSONArray("servers") ?: throw IllegalArgumentException("Config JSON must contain a 'servers' array.")
+        }
+        var count = 0
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val c = ServerConfig.fromStorageJson(o)
+            val id = if (configs.containsKey(c.id)) UUID.randomUUID().toString().take(8) else c.id
+            val imported = ServerConfig(
+                id = id, name = c.name, port = c.port, lan = c.lan, autoPort = c.autoPort,
+                python = c.python, options = c.options, rootType = c.rootType,
+                rootName = c.rootName, treeUri = c.treeUri, fileUris = c.fileUris, localPath = c.localPath
+            )
+            configs[id] = imported
+            count++
+        }
+        if (count > 0) persist()
+        return count
     }
 
     private fun editable(id: String): ServerConfig {
@@ -321,6 +369,7 @@ class ServerManager private constructor(private val context: Context) {
     private fun buildSource(c: ServerConfig): Source? = when (c.rootType) {
         "folder" -> c.treeUri?.let { TreeSource(context, Uri.parse(it), c.rootName.ifBlank { "Folder" }) }
         "files" -> if (c.fileUris.isEmpty()) null else FilesSource(context, c.fileUris.map { Uri.parse(it) }, c.rootName)
+        "local" -> c.localPath?.let { File(it) }?.takeIf { it.isDirectory }?.let { LocalDirSource(it, c.rootName.ifBlank { it.name }) }
         else -> null
     }
 

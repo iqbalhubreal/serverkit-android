@@ -47,8 +47,44 @@ var Actions = {
   pickFiles: function(id){
     Engine.pickFiles(id).then(function(r){ applyRoot(id, r); }).catch(function(e){ toast(e.message || 'Could not open the files'); });
   },
+  importZip: function(id){
+    if (!Engine.importZip) { toast('ZIP import requires the Android app.'); return; }
+    Engine.importZip(id).then(function(r){
+      applyRoot(id, r);
+      if (r && r.root) toast('Imported ' + r.root.name);
+    }).catch(function(e){ toast(e.message || 'Could not import ZIP'); });
+  },
+  createTemplate: function(id, tpl){
+    if (!Engine.createTemplate) { toast('Templates require the Android app.'); return; }
+    Engine.createTemplate(id, tpl).then(function(r){
+      var s = serverById(id);
+      if (s && r && r.root) {
+        s.root = r.root;
+        if (r.python) s.python = true;
+        s.error = '';
+        changed();
+        toast('Created ' + r.root.name);
+      }
+    }).catch(function(e){ toast(e.message || 'Could not create template'); });
+  },
   clearRoot: function(id){
     Engine.clearRoot(id).then(function(){ var s = serverById(id); if (s) { s.root = null; changed(); } }).catch(noop);
+  },
+  exportConfigs: function(){
+    if (!Engine.exportConfigs) { toast('Config export requires the Android app.'); return; }
+    Engine.exportConfigs().then(function(r){
+      return Engine.copy(r.json || '[]').then(function(){ toast('Server configs copied as JSON'); });
+    }).catch(function(e){ toast(e.message || 'Could not export configs'); });
+  },
+  importConfigs: function(){
+    if (!Engine.importConfigs) { toast('Config import requires the Android app.'); return; }
+    var raw = prompt('Paste exported Serverkit config JSON:');
+    if (!raw || !raw.trim()) return;
+    Engine.importConfigs(raw).then(function(r){
+      S.servers = (r.servers || []).map(hydrate);
+      changed();
+      toast('Imported ' + (r.count || 0) + ' server(s)');
+    }).catch(function(e){ toast(e.message || 'Invalid config JSON'); });
   },
 
   // ---- start / stop ----

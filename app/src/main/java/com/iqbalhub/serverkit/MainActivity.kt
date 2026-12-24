@@ -31,6 +31,7 @@ class MainActivity : AppCompatActivity(), BridgeHost {
 
     private var folderCallback: ((Uri?) -> Unit)? = null
     private var filesCallback: ((List<Uri>) -> Unit)? = null
+    private var zipCallback: ((Uri?) -> Unit)? = null
 
     private val folderLauncher =
         registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
@@ -44,6 +45,13 @@ class MainActivity : AppCompatActivity(), BridgeHost {
             val cb = filesCallback
             filesCallback = null
             cb?.invoke(uris ?: emptyList())
+        }
+
+    private val zipLauncher =
+        registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            val cb = zipCallback
+            zipCallback = null
+            cb?.invoke(uri)
         }
 
     private val notificationLauncher =
@@ -121,6 +129,13 @@ class MainActivity : AppCompatActivity(), BridgeHost {
         runOnUiThread {
             filesCallback = callback
             filesLauncher.launch(arrayOf("*/*"))
+        }
+    }
+
+    override fun pickZip(callback: (Uri?) -> Unit) {
+        runOnUiThread {
+            zipCallback = callback
+            zipLauncher.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream", "*/*"))
         }
     }
 

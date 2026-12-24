@@ -10,6 +10,7 @@ import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
 import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
+import com.iqbalhub.serverkit.server.ProjectTools
 import com.iqbalhub.serverkit.server.ServerManager
 import com.iqbalhub.serverkit.server.TreeSource
 import kotlinx.coroutines.CoroutineScope
@@ -27,6 +28,7 @@ interface BridgeHost {
     fun runJs(js: String)
     fun pickFolder(callback: (Uri?) -> Unit)
     fun pickFiles(callback: (List<Uri>) -> Unit)
+    fun pickZip(callback: (Uri?) -> Unit)
     fun openBrowser(tabs: List<BrowserTabSpec>, selectId: String)
     fun launch(intent: Intent)
     fun requestNotificationPermission()
@@ -109,7 +111,33 @@ class ServerkitBridge(private val context: Context, private val host: BridgeHost
                     }
                 }
             }
+            "server.importZip" -> {
+                val sid = args.optString("id")
+                host.pickZip { uri ->
+                    if (uri == null) { resolve(id, JSONObject().put("root", JSONObject.NULL)); return@pickZip }
+                    scope.launch {
+                        try {
+                            val (dir, label) = ProjectTools.extractZip(context, sid, uri)
+                            resolve(id, manager.setRootLocal(sid, dir, label))
+                        } catch (t: Throwable) {
+                            reject(id, t.message ?: "Could not import the ZIP file")
+                        }
+                    }
+                }
+            }
+            "server.createTemplate" -> {
+                val sid = args.optString("id")
+                val tpl = args.optString("template")
+                val (dir, label, enablePython) = ProjectTools.createTemplate(context, sid, tpl)
+                resolve(id, manager.setRootLocal(sid, dir, label, enablePython))
+            }
             "server.clearRoot" -> { manager.clearRoot(args.optString("id")); resolve(id, ok()) }
+
+            "config.export" -> resolve(id, JSONObject().put("json", manager.exportConfigs()))
+            "config.import" -> {
+                val count = manager.importConfigs(args.optString("json"))
+                resolve(id, JSONObject().put("count", count).put("servers", manager.list()))
+            }
 
             "server.start" -> {
                 host.requestNotificationPermission()       // optional; the server runs either way

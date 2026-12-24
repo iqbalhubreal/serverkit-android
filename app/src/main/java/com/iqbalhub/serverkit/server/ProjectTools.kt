@@ -1,0 +1,271 @@
+package com.iqbalhub.serverkit.server
+
+import android.content.Context
+import android.net.Uri
+import android.provider.OpenableColumns
+import java.io.File
+import java.util.zip.ZipInputStream
+
+/**
+ * Helpers for creating local project folders inside app storage:
+ * - Importing a .zip archive safely (Zip Slip protected, size/file capped, unwraps single root dir)
+ * - Generating ready-to-run starter templates (HTML, WebAssembly, Flask API)
+ */
+object ProjectTools {
+
+    private const val MAX_FILES = 5000
+    private const val MAX_BYTES = 200L * 1024 * 1024
+
+    // Minimal valid WebAssembly module exporting add(i32, i32) -> i32 (41 bytes)
+    private val ADD_WASM = byteArrayOf(
+        0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+        0x01, 0x07, 0x01, 0x60, 0x02, 0x7f, 0x7f, 0x01, 0x7f,
+        0x03, 0x02, 0x01, 0x00,
+        0x07, 0x07, 0x01, 0x03, 0x61, 0x64, 0x64, 0x00, 0x00,
+        0x0a, 0x09, 0x01, 0x07, 0x00, 0x20, 0x00, 0x20, 0x01, 0x6a, 0x0b
+    )
+
+    private fun projectDir(context: Context, serverId: String): File =
+        File(context.filesDir, "projects/$serverId")
+
+    private fun resetDir(dir: File) {
+        if (dir.exists()) dir.deleteRecursively()
+        dir.mkdirs()
+    }
+
+    /** Extracts a ZIP file URI into app storage and returns (servingDir, displayName). */
+    fun extractZip(context: Context, serverId: String, uri: Uri): Pair<File, String> {
+        val target = projectDir(context, serverId)
+        resetDir(target)
+        val rootPrefix = target.canonicalPath + File.separator
+        var files = 0
+        var totalBytes = 0L
+
+        val input = context.contentResolver.openInputStream(uri)
+            ?: throw IllegalStateException("Could not read the selected ZIP file.")
+
+        input.use { stream ->
+            ZipInputStream(stream).use { zis ->
+                val buf = ByteArray(8192)
+                while (true) {
+                    val entry = zis.nextEntry ?: break
+                    val name = entry.name.replace('\\', '/')
+                    if (name.isBlank() || name.startsWith("/") || name.contains("..")) {
+                        zis.closeEntry()
+                        continue
+                    }
+                    val out = File(target, name)
+                    if (!out.canonicalPath.startsWith(rootPrefix)) {
+                        zis.closeEntry()
+                        continue
+                    }
+                    if (entry.isDirectory) {
+                        out.mkdirs()
+                    } else {
+                        if (++files > MAX_FILES) {
+                            target.deleteRecursively()
+                            throw IllegalStateException("ZIP has too many files (limit $MAX_FILES).")
+                        }
+                        out.parentFile?.mkdirs()
+                        out.outputStream().use { fos ->
+                            while (true) {
+                                val n = zis.read(buf)
+                                if (n <= 0) break
+                                totalBytes += n
+                                if (totalBytes > MAX_BYTES) {
+                                    target.deleteRecursively()
+                                    throw IllegalStateException("ZIP is too large when extracted (limit ${MAX_BYTES / 1048576} MB).")
+                                }
+                                fos.write(buf, 0, n)
+                            }
+                        }
+                    }
+                    zis.closeEntry()
+                }
+            }
+        }
+
+        if (files == 0) {
+            target.deleteRecursively()
+            throw IllegalStateException("The selected ZIP file is empty.")
+        }
+
+        // If the ZIP wraps everything in a single top-level folder (like GitHub downloads), serve that folder directly.
+        val top = target.listFiles()?.filter { it.name != "__MACOSX" } ?: emptyList()
+        val serveDir = if (top.size == 1 && top[0].isDirectory) top[0] else target
+        val displayName = zipDisplayName(context, uri)
+        return serveDir to displayName
+    }
+
+    private fun zipDisplayName(context: Context, uri: Uri): String {
+        val raw = runCatching {
+            context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst()) c.getString(0) else null
+            }
+        }.getOrNull() ?: "Imported ZIP"
+        return raw.removeSuffix(".zip").ifBlank { "Imported ZIP" }
+    }
+
+    /** Creates a ready-to-serve starter template and returns (dir, label, enablePython). */
+    fun createTemplate(context: Context, serverId: String, templateId: String): Triple<File, String, Boolean> {
+        val dir = projectDir(context, serverId)
+        resetDir(dir)
+        return when (templateId) {
+            "html" -> {
+                File(dir, "index.html").writeText(HTML_TEMPLATE, Charsets.UTF_8)
+                Triple(dir, "HTML Starter", false)
+            }
+            "wasm" -> {
+                File(dir, "add.wasm").writeBytes(ADD_WASM)
+                File(dir, "serverkit.json").writeText("{\n  \"coi\": true\n}\n", Charsets.UTF_8)
+                File(dir, "index.html").writeText(WASM_TEMPLATE, Charsets.UTF_8)
+                Triple(dir, "WASM Demo", false)
+            }
+            "flask" -> {
+                File(dir, "app.py").writeText(FLASK_APP_TEMPLATE, Charsets.UTF_8)
+                File(dir, "index.html").writeText(FLASK_HTML_TEMPLATE, Charsets.UTF_8)
+                Triple(dir, "Flask API Demo", true)
+            }
+            else -> throw IllegalArgumentException("Unknown template: $templateId")
+        }
+    }
+
+    private const val HTML_TEMPLATE = """<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Serverkit HTML Starter</title>
+  <style>
+    :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
+    body { margin: 0; padding: 28px; max-width: 680px; line-height: 1.5; }
+    .card { padding: 20px; border-radius: 14px; border: 1px solid #8884; margin-top: 16px; }
+    button { background: #0F766E; color: #fff; border: 0; padding: 10px 16px; border-radius: 10px; font-weight: 600; cursor: pointer; }
+  </style>
+</head>
+<body>
+  <h1>Serverkit HTML Starter</h1>
+  <p>Edit <code>index.html</code> to see live reload in action.</p>
+  <div class="card">
+    <p id="clock">Loading clock…</p>
+    <button id="btn">Clicked 0 times</button>
+  </div>
+  <script>
+    let count = 0;
+    const btn = document.getElementById('btn');
+    btn.onclick = () => { count++; btn.textContent = 'Clicked ' + count + ' times'; console.log('Button click:', count); };
+    const tick = () => document.getElementById('clock').textContent = 'Local time: ' + new Date().toLocaleTimeString();
+    tick(); setInterval(tick, 1000);
+  </script>
+</body>
+</html>
+"""
+
+    private const val WASM_TEMPLATE = """<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Serverkit WASM Demo</title>
+  <style>
+    :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
+    body { margin: 0; padding: 28px; max-width: 680px; line-height: 1.5; }
+    .card { padding: 20px; border-radius: 14px; border: 1px solid #8884; margin-top: 16px; display: grid; gap: 12px; }
+    .row { display: flex; gap: 8px; align-items: center; }
+    input { width: 84px; padding: 8px 10px; border-radius: 8px; border: 1px solid #8886; font-size: 16px; }
+    button { background: #0F766E; color: #fff; border: 0; padding: 9px 14px; border-radius: 10px; font-weight: 600; cursor: pointer; }
+    code { padding: 2px 6px; border-radius: 6px; background: #8882; }
+  </style>
+</head>
+<body>
+  <h1>WebAssembly Demo</h1>
+  <p>Running <code>add.wasm</code> via <code>WebAssembly.instantiateStreaming</code>.</p>
+  <div class="card">
+    <div>Cross-origin isolated (<code>SharedArrayBuffer</code>): <strong id="coi">checking…</strong></div>
+    <div class="row">
+      <input id="a" type="number" value="19" />
+      <span>+</span>
+      <input id="b" type="number" value="23" />
+      <button id="calc">Compute</button>
+    </div>
+    <div id="out">Loading WASM module…</div>
+  </div>
+  <script>
+    document.getElementById('coi').textContent = window.crossOriginIsolated ? 'Enabled ✓' : 'Disabled';
+    WebAssembly.instantiateStreaming(fetch('/add.wasm'))
+      .then(({ instance }) => {
+        const add = instance.exports.add;
+        const run = () => {
+          const a = parseInt(document.getElementById('a').value, 10) || 0;
+          const b = parseInt(document.getElementById('b').value, 10) || 0;
+          const r = add(a, b);
+          document.getElementById('out').textContent = 'WASM result: ' + a + ' + ' + b + ' = ' + r;
+          console.log('add.wasm:', a, '+', b, '=', r);
+        };
+        document.getElementById('calc').onclick = run;
+        run();
+      })
+      .catch(err => {
+        console.error(err);
+        document.getElementById('out').textContent = 'Error: ' + err.message;
+      });
+  </script>
+</body>
+</html>
+"""
+
+    private const val FLASK_APP_TEMPLATE = """from flask import Flask, jsonify, request
+import sys
+
+app = Flask(__name__)
+
+@app.get("/api/hello")
+def hello():
+    return jsonify(msg="Hello from Flask inside Serverkit!", python=sys.version.split()[0])
+
+@app.post("/api/echo")
+def echo():
+    return jsonify(received=request.get_json(silent=True) or {})
+
+if __name__ == "__main__":
+    app.run(port=5000)
+"""
+
+    private const val FLASK_HTML_TEMPLATE = """<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Serverkit Flask Demo</title>
+  <style>
+    :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
+    body { margin: 0; padding: 28px; max-width: 680px; line-height: 1.5; }
+    button { background: #0F766E; color: #fff; border: 0; padding: 10px 16px; border-radius: 10px; font-weight: 600; cursor: pointer; margin-right: 8px; }
+    pre { padding: 14px; border-radius: 10px; background: #8882; overflow-x: auto; }
+  </style>
+</head>
+<body>
+  <h1>Flask API Demo</h1>
+  <p>Both this page and <code>/api/*</code> live on the same origin.</p>
+  <button id="hello">GET /api/hello</button>
+  <button id="echo">POST /api/echo</button>
+  <pre id="out">Tap a button to call Flask.</pre>
+  <script>
+    const out = document.getElementById('out');
+    document.getElementById('hello').onclick = async () => {
+      const r = await fetch('/api/hello');
+      out.textContent = JSON.stringify(await r.json(), null, 2);
+    };
+    document.getElementById('echo').onclick = async () => {
+      const r = await fetch('/api/echo', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ from: 'Serverkit browser', ts: Date.now() })
+      });
+      out.textContent = JSON.stringify(await r.json(), null, 2);
+    };
+  </script>
+</body>
+</html>
+"""
+}
