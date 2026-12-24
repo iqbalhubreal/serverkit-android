@@ -31,6 +31,7 @@ class ServerConfig(
         .put("id", id).put("name", name).put("port", port).put("lan", lan).put("autoPort", autoPort)
         .put("python", python).put("cors", options.cors).put("spa", options.spa)
         .put("liveReload", options.liveReload).put("listing", options.listing)
+        .put("coi", options.coi)
         .put("rootType", rootType ?: JSONObject.NULL).put("rootName", rootName)
         .put("treeUri", treeUri ?: JSONObject.NULL)
         .put("fileUris", JSONArray(fileUris))
@@ -45,6 +46,7 @@ class ServerConfig(
                 spa = o.optBoolean("spa", false)
                 liveReload = o.optBoolean("liveReload", true)
                 listing = o.optBoolean("listing", true)
+                coi = o.optBoolean("coi", false)
             }
             val files = o.optJSONArray("fileUris")
             return ServerConfig(
@@ -115,6 +117,7 @@ class ServerManager private constructor(private val context: Context) {
             .put("lan", c.lan).put("autoPort", c.autoPort).put("python", c.python)
             .put("cors", c.options.cors).put("spa", c.options.spa)
             .put("liveReload", c.options.liveReload).put("listing", c.options.listing)
+            .put("coi", c.options.coi)
             .put("root", c.rootJson())
             .put("running", r != null)
         if (r != null) {
@@ -161,11 +164,12 @@ class ServerManager private constructor(private val context: Context) {
         if (args.has("lan")) c.lan = args.optBoolean("lan")
         if (args.has("autoPort")) c.autoPort = args.optBoolean("autoPort")
         if (args.has("python") && !running.containsKey(c.id)) c.python = args.optBoolean("python")
-        // These four are read on every request, so they apply to a running server immediately.
+        // These five are read on every request, so they apply to a running server immediately.
         if (args.has("cors")) c.options.cors = args.optBoolean("cors")
         if (args.has("spa")) c.options.spa = args.optBoolean("spa")
         if (args.has("liveReload")) c.options.liveReload = args.optBoolean("liveReload")
         if (args.has("listing")) c.options.listing = args.optBoolean("listing")
+        if (args.has("coi")) c.options.coi = args.optBoolean("coi")
         persist()
     }
 
@@ -270,12 +274,10 @@ class ServerManager private constructor(private val context: Context) {
                 backend?.close()
                 throw IllegalStateException("Server start cancelled.")
             }
-            val runningServer = started
-                ?: throw IllegalStateException("Server did not start.")
             val urls = ArrayList<Pair<String, String>>()
             urls.add("This phone" to "http://localhost:$chosen/")
             if (c.lan) ips().forEach { urls.add("Wi-Fi" to "http://$it:$chosen/") }
-            running[id] = Running(runningServer, chosen, urls, backend)
+            running[id] = Running(started, chosen, urls, backend)
             refreshService()
             return JSONObject().put("port", chosen).put("urls", urlsJson(urls))
         } finally {

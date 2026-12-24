@@ -99,14 +99,14 @@ var Actions = {
 };
 
 function hydrate(cfg){
-  var s = Object.assign({ running: false, actualPort: 0, urls: [], starting: false, error: '', log: [], expanded: false, qr: null }, cfg);
+  var s = Object.assign({ running: false, actualPort: 0, urls: [], starting: false, error: '', log: [], expanded: false, qr: null, coi: false }, cfg);
   if (s.running && !s.actualPort) s.actualPort = s.port;
   return s;
 }
 
 function persist(s){
   Engine.saveServer({ id: s.id, name: s.name, port: s.port, lan: s.lan, autoPort: s.autoPort, python: s.python,
-                      cors: s.cors, spa: s.spa, liveReload: s.liveReload, listing: s.listing }).catch(noop);
+                      cors: s.cors, spa: s.spa, liveReload: s.liveReload, listing: s.listing, coi: !!s.coi }).catch(noop);
 }
 
 function applyRoot(id, r){

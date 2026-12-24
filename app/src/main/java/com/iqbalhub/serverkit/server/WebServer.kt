@@ -3,6 +3,7 @@ package com.iqbalhub.serverkit.server
 import android.net.Uri
 import fi.iki.elonen.NanoHTTPD
 import fi.iki.elonen.NanoHTTPD.Response.Status
+import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.io.DataInputStream
 import java.io.InputStream
@@ -17,6 +18,7 @@ class ServerOptions {
     @Volatile var spa = false
     @Volatile var liveReload = true
     @Volatile var listing = true
+    @Volatile var coi = false
 }
 
 typealias RequestLogger = (method: String, path: String, status: Int, ms: Long, bytes: Long, remote: String) -> Unit
@@ -24,7 +26,9 @@ typealias RequestLogger = (method: String, path: String, status: Int, ms: Long, 
 /**
  * A small static file server.
  *  - GET / HEAD / OPTIONS, Range requests (video seeking), index.html, folder listings
- *  - optional CORS, single-page-app fallback, live reload (Server-Sent Events)
+ *  - optional CORS, Cross-Origin Isolation (COOP/COEP for SharedArrayBuffer/WASM threads)
+ *  - optional per-folder serverkit.json (headers, redirects, mimeTypes, cors/spa/coi overrides)
+ *  - single-page-app fallback, live reload (Server-Sent Events)
  *  - rejects ".." paths; only reads files that belong to [source]
  */
 class WebServer(
@@ -38,6 +42,20 @@ class WebServer(
 
     private class Reply(val resp: Response, val bytes: Long = 0)
 
+    private class RedirectRule(val target: String, val status: Int)
+
+    private class FolderConfig(
+        val headers: Map<String, String> = emptyMap(),
+        val redirects: Map<String, RedirectRule> = emptyMap(),
+        val mimeTypes: Map<String, String> = emptyMap(),
+        val cors: Boolean? = null,
+        val spa: Boolean? = null,
+        val coi: Boolean? = null
+    )
+
+    @Volatile private var cachedConfig = FolderConfig()
+    @Volatile private var lastConfigCheck = 0L
+
     /** Lets a WSGI app answer with any status code, not just the ones NanoHTTPD knows. */
     private class CodeStatus(private val code: Int, private val reason: String) : Response.IStatus {
         override fun getRequestStatus() = code
@@ -48,20 +66,35 @@ class WebServer(
         val started = System.currentTimeMillis()
         val path = session.uri ?: "/"
         val isInternal = path.startsWith(INTERNAL)
+        val cfg = folderConfig()
         val reply = try {
-            handle(session, path)
+            handle(session, path, cfg)
         } catch (t: Throwable) {
             Reply(text(Status.INTERNAL_ERROR, "500 Server error\n${t.message ?: ""}"))
         }
         val resp = reply.resp
-        if (options.cors) {
+        val corsEnabled = cfg.cors ?: options.cors
+        if (corsEnabled) {
             resp.addHeader("Access-Control-Allow-Origin", "*")
             resp.addHeader("Access-Control-Allow-Methods",
                 if (python != null) "GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS" else "GET, HEAD, OPTIONS")
             resp.addHeader("Access-Control-Allow-Headers", "*")
             resp.addHeader("Access-Control-Max-Age", "600")
         }
-        resp.addHeader("Cache-Control", "no-store")   // always fresh while testing
+        val coiEnabled = cfg.coi ?: options.coi
+        if (coiEnabled) {
+            resp.addHeader("Cross-Origin-Opener-Policy", "same-origin")
+            resp.addHeader("Cross-Origin-Embedder-Policy", "require-corp")
+            resp.addHeader("Cross-Origin-Resource-Policy", "cross-origin")
+        }
+        var hasCacheControl = false
+        for ((k, v) in cfg.headers) {
+            if (k.equals("cache-control", ignoreCase = true)) hasCacheControl = true
+            resp.addHeader(k, v)
+        }
+        if (!hasCacheControl) {
+            resp.addHeader("Cache-Control", "no-store")   // always fresh while testing
+        }
         if (!isInternal) {
             val query = session.queryParameterString?.takeIf { it.isNotEmpty() }?.let { "?$it" } ?: ""
             log(session.method.name, path + query, resp.status.requestStatus,
@@ -70,9 +103,65 @@ class WebServer(
         return resp
     }
 
+    // ------------------------------------------------------------------ serverkit.json
+
+    private fun folderConfig(): FolderConfig {
+        val now = System.currentTimeMillis()
+        if (now - lastConfigCheck < CONFIG_TTL_MS) return cachedConfig
+        lastConfigCheck = now
+        val parsed = runCatching {
+            val node = source.resolve(listOf(CONFIG_FILE))?.takeIf { !it.isDir && it.size in 1..MAX_CONFIG_BYTES }
+                ?: return@runCatching FolderConfig()
+            val raw = source.open(node, 0, node.size).use { it.readBytes() }.toString(Charsets.UTF_8)
+            val o = JSONObject(raw)
+
+            val headers = LinkedHashMap<String, String>()
+            o.optJSONObject("headers")?.let { h ->
+                h.keys().forEach { k -> headers[k] = h.optString(k, "") }
+            }
+
+            val redirects = LinkedHashMap<String, RedirectRule>()
+            o.optJSONObject("redirects")?.let { rd ->
+                rd.keys().forEach { from ->
+                    val v = rd.opt(from)
+                    when (v) {
+                        is String -> redirects[from] = RedirectRule(v, 302)
+                        is JSONObject -> {
+                            val to = v.optString("to", "")
+                            if (to.isNotEmpty()) {
+                                val st = v.optInt("status", 302).takeIf { it in REDIRECT_CODES } ?: 302
+                                redirects[from] = RedirectRule(to, st)
+                            }
+                        }
+                    }
+                }
+            }
+
+            val mimes = LinkedHashMap<String, String>()
+            o.optJSONObject("mimeTypes")?.let { m ->
+                m.keys().forEach { ext ->
+                    val cleanExt = ext.trimStart('.').lowercase(Locale.US)
+                    val mime = m.optString(ext, "").trim()
+                    if (cleanExt.isNotEmpty() && mime.contains('/')) mimes[cleanExt] = mime
+                }
+            }
+
+            FolderConfig(
+                headers = headers,
+                redirects = redirects,
+                mimeTypes = mimes,
+                cors = if (o.has("cors")) o.optBoolean("cors") else null,
+                spa = if (o.has("spa")) o.optBoolean("spa") else null,
+                coi = if (o.has("coi")) o.optBoolean("coi") else null
+            )
+        }.getOrDefault(FolderConfig())
+        cachedConfig = parsed
+        return parsed
+    }
+
     // ------------------------------------------------------------------ routing
 
-    private fun handle(session: IHTTPSession, path: String): Reply {
+    private fun handle(session: IHTTPSession, path: String, cfg: FolderConfig): Reply {
         val method = session.method
         if (method == Method.OPTIONS) return Reply(newFixedLengthResponse(Status.NO_CONTENT, MIME_PLAINTEXT, ""))
         val isRead = method == Method.GET || method == Method.HEAD
@@ -82,6 +171,18 @@ class WebServer(
         if (path.startsWith(INTERNAL)) return handleInternal(path)
 
         val segments = clean(path) ?: return Reply(text(Status.BAD_REQUEST, "400 Bad path"))
+
+        cfg.redirects[path]?.let { rule ->
+            val reason = when (rule.status) {
+                301 -> "Moved Permanently"
+                307 -> "Temporary Redirect"
+                308 -> "Permanent Redirect"
+                else -> "Found"
+            }
+            val r = newFixedLengthResponse(CodeStatus(rule.status, reason), MIME_PLAINTEXT, "")
+            r.addHeader("Location", rule.target)
+            return Reply(r)
+        }
 
         // Python mode: the app answers first. A 404 on a GET falls through to the static files, but only
         // when such a file exists, so the app's own 404 (for example a JSON error from an API) still wins.
@@ -93,9 +194,10 @@ class WebServer(
         }
 
         var node = source.resolve(segments)
+        val spaEnabled = cfg.spa ?: options.spa
 
         // Single-page apps: unknown "route-like" paths (no file extension) fall back to index.html.
-        if (node == null && options.spa && !(segments.lastOrNull() ?: "").contains('.')) {
+        if (node == null && spaEnabled && !(segments.lastOrNull() ?: "").contains('.')) {
             node = source.resolve(listOf("index.html"))?.takeIf { !it.isDir }
         }
         if (node == null) return pyReply ?: Reply(text(Status.NOT_FOUND, "404 Not found\n$path"))
@@ -110,13 +212,13 @@ class WebServer(
                 return Reply(r)
             }
             val index = source.children(node).firstOrNull { !it.isDir && it.name.equals("index.html", ignoreCase = true) }
-            if (index != null) return serveFile(session, index)
+            if (index != null) return serveFile(session, index, cfg)
             if (!options.listing) return Reply(text(Status.FORBIDDEN, "403 Folder listing is turned off"))
             val html = listing(path, node, segments.isEmpty())
             val bytes = html.toByteArray(Charsets.UTF_8)
             return Reply(htmlResponse(Status.OK, bytes), bytes.size.toLong())
         }
-        return serveFile(session, node)
+        return serveFile(session, node, cfg)
     }
 
     // ------------------------------------------------------------------ python (WSGI)
@@ -158,8 +260,9 @@ class WebServer(
         return String(chars)
     }
 
-    private fun serveFile(session: IHTTPSession, node: Node): Reply {
-        val mime = node.mime
+    private fun serveFile(session: IHTTPSession, node: Node, cfg: FolderConfig): Reply {
+        val ext = node.name.substringAfterLast('.', "").lowercase(Locale.US)
+        val mime = cfg.mimeTypes[ext] ?: node.mime
         val total = node.size
 
         // HTML pages get the live-reload script injected.
@@ -326,6 +429,10 @@ class WebServer(
 
     companion object {
         private const val INTERNAL = "/__serverkit"
+        private const val CONFIG_FILE = "serverkit.json"
+        private const val CONFIG_TTL_MS = 1500L
+        private const val MAX_CONFIG_BYTES = 64_000L
+        private val REDIRECT_CODES = setOf(301, 302, 307, 308)
         private const val MAX_INJECT = 5_000_000L
         private const val MAX_BODY = 20_000_000L
         private val DROPPED_HEADERS = setOf("content-length", "transfer-encoding", "connection", "keep-alive")

@@ -73,6 +73,7 @@ function serverCard(s){
     switchRow(s, 'liveReload', 'Live reload', 'Pages reload when a file in the folder changes.'),
     switchRow(s, 'spa', 'Single-page app mode', 'Unknown paths return index.html.'),
     switchRow(s, 'cors', 'Allow cross-origin (CORS)', 'Adds CORS headers to every response.'),
+    switchRow(s, 'coi', 'Cross-origin isolation (WASM)', 'Adds COOP/COEP headers for SharedArrayBuffer and multi-threaded WASM.'),
     switchRow(s, 'listing', 'Folder listings', 'Show a file list when a folder has no index.html.'));
 
   var optionsBlock = h('div', null,
