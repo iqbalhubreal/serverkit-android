@@ -6,7 +6,7 @@ plugins {
 
 chaquopy {
     defaultConfig {
-        version = "3.12"
+        version = "3.13"            // 3.13 wheels are built for 16 KB page devices
         pip {
             install("flask")        // bundled so Flask apps work out of the box; add more pure-Python packages here
         }
@@ -15,26 +15,28 @@ chaquopy {
 
 android {
     namespace = "com.iqbalhub.serverkit"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.iqbalhub.serverkit"
         minSdk = 26
-        targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        targetSdk = 36              // Google Play minimum for submissions
+        versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
+        versionName = System.getenv("SERVERKIT_VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "1.0.0"
 
-        // Chaquopy ships one Python runtime per ABI; keep phones and the emulator.
+        // Chaquopy requires ndk.abiFilters and cannot be combined with splits.abi.
+        // Keep arm64-v8a (phones) and x86_64 (emulators).
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
     }
 
     // Optional release signing: provide these environment variables (for example as CI secrets).
     // Without them the release build is produced unsigned.
     val ksFile = System.getenv("SERVERKIT_KEYSTORE")
-    if (ksFile != null && file(ksFile).exists()) {
+    val hasKeystore = !ksFile.isNullOrBlank() && file(ksFile).exists()
+    if (hasKeystore) {
         signingConfigs {
             create("release") {
-                storeFile = file(ksFile)
+                storeFile = file(ksFile!!)
                 storePassword = System.getenv("SERVERKIT_KEYSTORE_PASSWORD")
                 keyAlias = System.getenv("SERVERKIT_KEY_ALIAS")
                 keyPassword = System.getenv("SERVERKIT_KEY_PASSWORD")
@@ -50,7 +52,7 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            if (ksFile != null && file(ksFile).exists()) {
+            if (hasKeystore) {
                 signingConfig = signingConfigs.getByName("release")
             }
         }
@@ -80,6 +82,6 @@ dependencies {
     implementation("org.nanohttpd:nanohttpd:2.3.1")                  // the embedded HTTP server
     implementation("com.google.zxing:core:3.5.3")                    // QR codes for the Wi-Fi address
     // Maintained Android FFmpegKit fork; the Python bridge calls this API in-process.
-	    implementation("dev.ffmpegkit-maintained:ffmpeg-kit-full:8.1.7")
-	    implementation("com.arthenica:smart-exception-java:0.2.1")
-	}
+    implementation("dev.ffmpegkit-maintained:ffmpeg-kit-full:8.1.7")
+    implementation("com.arthenica:smart-exception-java:0.2.1")
+}

@@ -10,6 +10,8 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.net.wifi.WifiManager
+import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
@@ -24,6 +26,32 @@ class ServerService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    private var wakeLock: PowerManager.WakeLock? = null
+    private var wifiLock: WifiManager.WifiLock? = null
+
+    /** While other devices use this phone, keep it and Wi-Fi from sleeping with the screen off. */
+    @Suppress("DEPRECATION")
+    private fun keepAwake(on: Boolean) {
+        if (on && wakeLock == null) {
+            wakeLock = getSystemService(PowerManager::class.java)
+                .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "serverkit:servers")
+                .apply { setReferenceCounted(false); acquire() }
+            wifiLock = applicationContext.getSystemService(WifiManager::class.java)
+                .createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "serverkit:servers")
+                .apply { setReferenceCounted(false); acquire() }
+        } else if (!on) {
+            wakeLock?.release()
+            wifiLock?.release()
+            wakeLock = null
+            wifiLock = null
+        }
+    }
+
+    override fun onDestroy() {
+        keepAwake(false)
+        super.onDestroy()
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
             onStopAll?.invoke()
@@ -31,6 +59,7 @@ class ServerService : Service() {
             return START_NOT_STICKY
         }
         val text = intent?.getStringExtra(EXTRA_TEXT) ?: getString(R.string.app_name)
+        keepAwake(intent?.getBooleanExtra(EXTRA_AWAKE, false) == true)
         ensureChannel(this)
         try {
             val type = if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
@@ -47,13 +76,14 @@ class ServerService : Service() {
         private const val CHANNEL_ID = "servers"
         private const val NOTIFICATION_ID = 4201
         private const val EXTRA_TEXT = "text"
+        private const val EXTRA_AWAKE = "awake"
         private const val ACTION_STOP = "com.iqbalhub.serverkit.STOP_ALL"
 
         /** Wired up by ServerManager so the notification's Stop button can stop every server. */
         @Volatile var onStopAll: (() -> Unit)? = null
 
-        fun update(context: Context, text: String) {
-            val i = Intent(context, ServerService::class.java).putExtra(EXTRA_TEXT, text)
+        fun update(context: Context, text: String, awake: Boolean) {
+            val i = Intent(context, ServerService::class.java).putExtra(EXTRA_TEXT, text).putExtra(EXTRA_AWAKE, awake)
             runCatching { ContextCompat.startForegroundService(context, i) }
         }
 

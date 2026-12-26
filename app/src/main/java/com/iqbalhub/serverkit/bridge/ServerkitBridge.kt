@@ -10,6 +10,8 @@ import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
 import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
+import com.iqbalhub.serverkit.server.ProjectTools
+import com.iqbalhub.serverkit.server.PythonBackend
 import com.iqbalhub.serverkit.server.ServerManager
 import com.iqbalhub.serverkit.server.TreeSource
 import kotlinx.coroutines.CoroutineScope
@@ -27,6 +29,8 @@ interface BridgeHost {
     fun runJs(js: String)
     fun pickFolder(callback: (Uri?) -> Unit)
     fun pickFiles(callback: (List<Uri>) -> Unit)
+    fun pickDocument(types: Array<String>, callback: (Uri?) -> Unit)
+    fun createDocument(name: String, mime: String, callback: (Uri?) -> Unit)
     fun openBrowser(tabs: List<BrowserTabSpec>, selectId: String)
     fun launch(intent: Intent)
     fun requestNotificationPermission()
@@ -70,7 +74,8 @@ class ServerkitBridge(private val context: Context, private val host: BridgeHost
 
     private fun dispatch(id: String, method: String, args: JSONObject) {
         when (method) {
-            "app.info" -> resolve(id, JSONObject().put("servers", manager.list()).put("ips", JSONArray(manager.ips())))
+            "app.info" -> resolve(id, JSONObject().put("servers", manager.list()).put("ips", JSONArray(manager.ips()))
+                .put("autoStart", if (args.optBoolean("boot")) manager.takeAutoStart() else JSONArray()))
             "app.ready" -> { host.onUiReady(); resolve(id, ok()) }
 
             "server.add" -> resolve(id, manager.add())
@@ -109,7 +114,66 @@ class ServerkitBridge(private val context: Context, private val host: BridgeHost
                     }
                 }
             }
+            "server.importZip" -> {
+                val sid = args.optString("id")
+                host.pickDocument(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream")) { uri ->
+                    if (uri == null) { resolve(id, JSONObject().put("root", JSONObject.NULL)); return@pickDocument }
+                    scope.launch {
+                        try {
+                            val (dir, label) = ProjectTools.extractZip(context, sid, uri)
+                            resolve(id, manager.setRootLocal(sid, dir, label))
+                        } catch (t: Throwable) {
+                            reject(id, t.message ?: "Could not import the ZIP file")
+                        }
+                    }
+                }
+            }
+            "server.createTemplate" -> {
+                val sid = args.optString("id")
+                val tpl = args.optString("template")
+                val (dir, label, enablePython) = ProjectTools.createTemplate(context, sid, tpl)
+                resolve(id, manager.setRootLocal(sid, dir, label, enablePython))
+            }
             "server.clearRoot" -> { manager.clearRoot(args.optString("id")); resolve(id, ok()) }
+
+            "config.export" -> resolve(id, JSONObject().put("json", manager.exportConfigs()))
+            "config.import" -> {
+                val count = manager.importConfigs(args.optString("json"))
+                resolve(id, JSONObject().put("count", count).put("servers", manager.list()))
+            }
+
+            "config.save" -> saveTo(id, "serverkit-config.json", "application/json") { out ->
+                out.write(manager.exportConfigs().toByteArray(Charsets.UTF_8))
+            }
+            "config.pickImport" -> host.pickDocument(arrayOf("application/json", "text/plain", "application/octet-stream")) { uri ->
+                if (uri == null) { resolve(id, JSONObject().put("count", -1)); return@pickDocument }
+                scope.launch {
+                    try {
+                        val raw = context.contentResolver.openInputStream(uri)?.use { input ->
+                            val bytes = input.readBytes()
+                            require(bytes.size <= 1_000_000) { "That file is too large to be a config." }
+                            bytes.toString(Charsets.UTF_8)
+                        } ?: throw IllegalStateException("Could not read the file")
+                        val count = manager.importConfigs(raw)
+                        resolve(id, JSONObject().put("count", count).put("servers", manager.list()))
+                    } catch (t: Throwable) {
+                        reject(id, t.message ?: "Invalid config file")
+                    }
+                }
+            }
+
+            "project.list" -> resolve(id, JSONObject().put("items", ProjectTools.list(root(args), args.optString("path"))))
+            "project.read" -> resolve(id, JSONObject().put("text", ProjectTools.read(root(args), args.optString("path"))))
+            "project.write" -> { ProjectTools.write(root(args), args.optString("path"), args.optString("text")); resolve(id, ok()) }
+            "project.delete" -> { ProjectTools.delete(root(args), args.optString("path")); resolve(id, ok()) }
+            "project.export" -> {
+                val dir = root(args)
+                saveTo(id, "${dir.name}.zip", "application/zip") { out -> ProjectTools.exportZip(dir, out) }
+            }
+
+            "server.clearLog" -> { manager.clearLog(args.optString("id")); resolve(id, ok()) }
+            "python.logs" -> resolve(id, JSONObject().put("text", PythonBackend.logs()))
+            "python.clearLogs" -> { PythonBackend.clearLogs(); resolve(id, ok()) }
 
             "server.start" -> {
                 host.requestNotificationPermission()       // optional; the server runs either way
@@ -156,6 +220,24 @@ class ServerkitBridge(private val context: Context, private val host: BridgeHost
     // ------------------------------------------------------------------ helpers
 
     private fun ok() = JSONObject().put("ok", true)
+
+    private fun root(args: JSONObject) = manager.localRoot(args.optString("id"))
+
+    /** Asks where to save, then writes there. Resolves with saved=false if the picker was cancelled. */
+    private fun saveTo(id: String, name: String, mime: String, write: (java.io.OutputStream) -> Unit) {
+        host.createDocument(name, mime) { uri ->
+            if (uri == null) { resolve(id, JSONObject().put("saved", false)); return@createDocument }
+            scope.launch {
+                try {
+                    context.contentResolver.openOutputStream(uri, "wt")?.use(write)
+                        ?: throw IllegalStateException("Could not write the file")
+                    resolve(id, JSONObject().put("saved", true))
+                } catch (t: Throwable) {
+                    reject(id, t.message ?: "Could not save")
+                }
+            }
+        }
+    }
 
     private fun resolve(id: String, data: JSONObject) {
         host.runJs("window.__nativeResolve && window.__nativeResolve(${JSONObject.quote(id)}, " +

@@ -12,3 +12,7 @@
 # Chaquopy (embedded Python) calls into these by reflection.
 -keep class com.chaquo.python.** { *; }
 -dontwarn com.chaquo.python.**
+
+# FFmpegKit is only called from Python, which R8 cannot see. Without this it is removed from release builds.
+-keep class com.arthenica.ffmpegkit.** { *; }
+-dontwarn com.arthenica.ffmpegkit.**

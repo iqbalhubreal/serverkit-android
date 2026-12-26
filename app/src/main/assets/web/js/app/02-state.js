@@ -1,12 +1,12 @@
 /* Global UI state */
 "use strict";
 
-// Each server: {id, name, port, lan, autoPort, cors, spa, liveReload, listing,
-//               root:{type:'folder'|'files', name, count}|null,
-//               running, actualPort, urls:[{label,url}], starting, error, log:[], expanded}
+// Each server: {id, name, port, lan, autoPort, cors, spa, liveReload, listing, coi, python, pin, pinEnabled,
+//               autoStart, hasProject, root:{type:'folder'|'files'|'local', name, count}|null,
+//               running, actualPort, urls:[{label,url}], log:[]} plus view state (expanded, picking, ...)
 var S = {
   servers: [],
-  ips: []
+  overlay: null        // file browser, editor or Python log; see 06-overlay.js
 };
 
 function serverById(id){
@@ -33,4 +33,7 @@ function toast(msg){
   t.hidden = false;
   clearTimeout(toast._t);
   toast._t = setTimeout(function(){ t.hidden = true; }, 3000);
+}
+function fail(fallback){
+  return function(e){ toast((e && e.message) || fallback); };
 }

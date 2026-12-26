@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <link rel="icon" href="data:,">
+  <title>Serverkit SPA example</title>
+  <style>:root { color-scheme: light dark; } body { font: 16px/1.5 system-ui, sans-serif; padding: 16px; } a { margin-right: 16px; }</style>
+</head>
+<body>
+  <h1>Single-page app</h1>
+  <nav><a href="/">Home</a><a href="/about">About</a><a href="/users/42">User 42</a></nav>
+  <p>Current path: <b id="path"></b></p>
+  <p>Reload on any page: <code>serverkit.json</code> turns on SPA mode, so this file is served for every route.</p>
+  <script>
+    function render() { document.getElementById("path").textContent = location.pathname; }
+    document.querySelector("nav").addEventListener("click", function (e) {
+      if (e.target.tagName !== "A") return;
+      e.preventDefault(); history.pushState(null, "", e.target.getAttribute("href")); render();
+    });
+    addEventListener("popstate", render);
+    render();
+  </script>
+</body>
+</html>

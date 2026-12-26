@@ -2,6 +2,7 @@ package com.iqbalhub.serverkit
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.Activity
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
@@ -14,6 +15,7 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
@@ -31,6 +33,8 @@ class MainActivity : AppCompatActivity(), BridgeHost {
 
     private var folderCallback: ((Uri?) -> Unit)? = null
     private var filesCallback: ((List<Uri>) -> Unit)? = null
+    private var documentCallback: ((Uri?) -> Unit)? = null
+    private var createCallback: ((Uri?) -> Unit)? = null
 
     private val folderLauncher =
         registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
@@ -44,6 +48,20 @@ class MainActivity : AppCompatActivity(), BridgeHost {
             val cb = filesCallback
             filesCallback = null
             cb?.invoke(uris ?: emptyList())
+        }
+
+    private val documentLauncher =
+        registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            val cb = documentCallback
+            documentCallback = null
+            cb?.invoke(uri)
+        }
+
+    private val createLauncher =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            val cb = createCallback
+            createCallback = null
+            cb?.invoke(if (result.resultCode == Activity.RESULT_OK) result.data?.data else null)
         }
 
     private val notificationLauncher =
@@ -92,7 +110,21 @@ class MainActivity : AppCompatActivity(), BridgeHost {
                 request.url.host != WebViewAssetLoader.DEFAULT_DOMAIN
         }
         webView.addJavascriptInterface(bridge, "ServerkitNative")
+        // Back closes the editor or log screen first.
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                webView.evaluateJavascript("window.__back ? window.__back() : false") { handled ->
+                    if (handled != "true") moveTaskToBack(true)
+                }
+            }
+        })
         webView.loadUrl("https://${WebViewAssetLoader.DEFAULT_DOMAIN}/assets/web/index.html")
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // The Wi-Fi address may have changed while we were away.
+        runJs("window.__nativeEvent && window.__nativeEvent('resume', {});")
     }
 
     override fun onDestroy() {
@@ -124,11 +156,28 @@ class MainActivity : AppCompatActivity(), BridgeHost {
         }
     }
 
+    override fun pickDocument(types: Array<String>, callback: (Uri?) -> Unit) {
+        runOnUiThread {
+            documentCallback = callback
+            documentLauncher.launch(types)
+        }
+    }
+
+    override fun createDocument(name: String, mime: String, callback: (Uri?) -> Unit) {
+        runOnUiThread {
+            createCallback = callback
+            createLauncher.launch(
+                Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                    .setType(mime).putExtra(Intent.EXTRA_TITLE, name)
+            )
+        }
+    }
+
     override fun openBrowser(tabs: List<BrowserTabSpec>, selectId: String) {
         runOnUiThread {
             if (isFinishing || isDestroyed) return@runOnUiThread
             val existing = supportFragmentManager.findFragmentByTag(BrowserSheet.TAG) as? BrowserSheet
-            if (existing != null && existing.isAdded) existing.sync(tabs, selectId)
+            if (existing != null && existing.isAdded) existing.reopen(tabs, selectId)
             else BrowserSheet.newInstance(tabs, selectId).show(supportFragmentManager, BrowserSheet.TAG)
         }
     }

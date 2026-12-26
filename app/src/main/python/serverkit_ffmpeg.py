@@ -1,19 +1,18 @@
 """Small Chaquopy bridge to the native FFmpegKit Android dependency.
 
-This module is imported by user Python apps only when they run inside ServerKit.
-It intentionally exposes a narrow synchronous function so the web backend can
-keep its existing subprocess fallback on desktop and Termux.
-"""
+User Python apps import this only when they run inside ServerKit:
 
-import shlex
+    import serverkit_ffmpeg
+    log = serverkit_ffmpeg.run(["-i", "in.mp4", "-vn", "out.m4a"])
+"""
 
 from com.arthenica.ffmpegkit import FFmpegKit, ReturnCode
 
 
 def run(args):
     """Run FFmpeg with a list of arguments and return its textual output."""
-    command = " ".join(shlex.quote(str(arg)) for arg in args)
-    session = FFmpegKit.execute(command)
+    # Arguments are passed as a list, so spaces, quotes and empty strings arrive unchanged.
+    session = FFmpegKit.executeWithArguments([str(a) for a in args])
     code = session.getReturnCode()
     if not ReturnCode.isSuccess(code):
         output = session.getOutput() or ""
