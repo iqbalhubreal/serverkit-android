@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <link rel="icon" href="data:," />
+  <title>Bottle Starter</title>
+  <style>
+    :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
+    body { margin: 0; padding: 24px; max-width: 640px; line-height: 1.5; }
+    button { background: #0F766E; color: #fff; border: 0; padding: 10px 16px; border-radius: 10px; font-size: 16px; font-weight: 600; }
+    input, textarea { font: inherit; font-size: 16px; padding: 9px 12px; border-radius: 10px; border: 1px solid #8886; }
+    .row { display: flex; gap: 8px; margin: 12px 0; }
+    .row input { flex: 1; min-width: 0; }
+    li { padding: 4px 0; overflow-wrap: anywhere; }
+  </style>
+</head>
+<body>
+  <h1>Bottle + SQLite</h1>
+  <form id="add" class="row">
+    <input id="text" placeholder="New note" autocomplete="off" />
+    <button>Add</button>
+  </form>
+  <ul id="notes"></ul>
+  <script>
+    const list = document.getElementById('notes');
+    function show(data) {
+      list.replaceChildren(...data.notes.map(note => {
+        const li = document.createElement('li');
+        li.textContent = note;
+        return li;
+      }));
+    }
+    fetch('/api/notes').then(r => r.json()).then(show);
+    document.getElementById('add').onsubmit = async event => {
+      event.preventDefault();
+      const input = document.getElementById('text');
+      const response = await fetch('/api/notes', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: input.value })
+      });
+      input.value = '';
+      show(await response.json());
+    };
+  </script>
+</body>
+</html>

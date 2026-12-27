@@ -62,6 +62,34 @@ var Overlay = (function(){
     }).catch(fail('Could not open the file'));
   }
 
+  var TEMPLATES = [
+    ['Web pages', [
+      ['html', 'HTML', 'One page to start from'],
+      ['react', 'React', 'JSX compiled in the browser'],
+      ['vue', 'Vue', 'Vue 3 without a build step'],
+      ['tailwind', 'Tailwind CSS', 'Utility classes, built in the browser'],
+      ['pwa', 'PWA', 'Installable, works with the server off']]],
+    ['WebAssembly', [
+      ['sqlite', 'SQLite WASM', 'A database inside the page'],
+      ['wasm', 'WASM demo', 'Smallest possible module']]],
+    ['Python server', [
+      ['flask', 'Flask', 'JSON API and a page'],
+      ['bottle', 'Bottle', 'Small API with SQLite'],
+      ['htmx', 'HTMX', 'Server sends HTML, with Flask']]]
+  ];
+
+  function templates(id){
+    var groups = TEMPLATES.map(function(g){
+      return [h('h3', { class: 'group', text: g[0] })].concat(g[1].map(function(t){
+        return h('button', { class: 'tpl', onclick: function(){
+          if (Actions.createTemplate(id, t[0])) close();
+        } }, h('b', { text: t[1] }), h('span', { class: 'meta', text: t[2] }));
+      }));
+    });
+    show({ view: 'templates' }, [bar('New from template', null),
+      h('div', { class: 'scroll' }, [].concat.apply([], groups))]);
+  }
+
   function pythonLog(){
     Engine.pythonLogs().then(function(r){
       var pre = h('pre', { class: 'pylog', text: r.text || 'Nothing printed yet. print() output and errors from your app appear here.' });
@@ -85,5 +113,5 @@ var Overlay = (function(){
   }
   window.__back = back;     // Android's back button
 
-  return { files: files, pythonLog: pythonLog, close: close };
+  return { files: files, templates: templates, pythonLog: pythonLog, close: close };
 })();

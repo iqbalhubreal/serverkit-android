@@ -126,3 +126,13 @@ p{margin:6px 0}
   color:var(--ink);font:13px/1.5 ui-monospace,Menlo,Consolas,monospace;white-space:pre;tab-size:2}
 .pylog{flex:1;overflow:auto;margin:0;padding:10px;border-radius:12px;background:var(--panel);
   font:12px/1.5 ui-monospace,Menlo,Consolas,monospace;white-space:pre-wrap;word-break:break-word}
+
+/* source picker: equal columns so nothing wraps onto a stray line */
+.grid3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.grid3 .btn{padding-left:6px;padding-right:6px}
+.btn.tile{flex-direction:column;gap:4px;min-height:64px;padding-top:10px;padding-bottom:10px}
+.newtpl{margin-top:8px}
+.group{margin:16px 0 6px;font-size:13px;color:var(--muted)}
+.tpl{display:flex;flex-direction:column;align-items:flex-start;width:100%;margin-bottom:8px;padding:10px 14px;
+  border:1px solid var(--line);border-radius:12px;background:var(--panel);text-align:left}
+.panel>.link{margin-top:4px}

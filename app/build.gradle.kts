@@ -9,6 +9,7 @@ chaquopy {
         version = "3.13"            // 3.13 wheels are built for 16 KB page devices
         pip {
             install("flask")        // bundled so Flask apps work out of the box; add more pure-Python packages here
+            install("bottle")
         }
     }
 }

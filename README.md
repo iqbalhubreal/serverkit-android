@@ -16,7 +16,7 @@ The UI is a web app (`app/src/main/assets/web`); the engine is native Kotlin. Th
 - **Per-folder `serverkit.json`:** Optional config file inside any served folder for custom `headers`, `redirects` (`301`/`302`/`307`/`308`), extra `mimeTypes`, and overrides for `cors`, `spa`, and `coi`.
 - **ZIP import & starter templates:**
   - **Import ZIP** safely extracts `.zip` archives into app storage (Zip Slip protected, unwraps single top-level wrapper folders).
-  - One-tap **Starter templates** for **HTML**, **WASM** (`add.wasm` with `coi: true`), and **Flask** API.
+  - One-tap **starter templates** that work offline: HTML, React, Vue, Tailwind CSS, PWA, SQLite WASM, a WASM demo, Flask, Bottle and HTMX (with Flask). See [Starter templates](#starter-templates).
 - **Config export / import:** Back up and restore your server list as JSON via the clipboard.
 - Optional Wi-Fi sharing (off by default) with a QR code and a PIN for other devices.
 - Foreground service keeps servers alive with the screen off (with wake and Wi-Fi locks while sharing); notification has "Stop all".
@@ -25,6 +25,21 @@ The UI is a web app (`app/src/main/assets/web`); the engine is native Kotlin. Th
 - In-app browser: file uploads, downloads, fullscreen video, desktop layout. Closing it keeps your tabs.
 - A server that is still starting can be cancelled.
 - Dotfiles (except `/.well-known/`), `serverkit.json`, and Python source/bytecode files are never served.
+
+## Starter templates
+
+Tap **Choose/Change → New from template**. The framework templates live in `app/src/main/assets/templates/<id>/`, and their libraries are bundled from `templates/lib/`, so nothing is downloaded at run time.
+
+| Template | What to know |
+|---|---|
+| React | React 19; JSX is compiled in the browser by Babel. No `import`s or bundler. |
+| Vue | Vue 3 global build, templates written in the HTML. |
+| Tailwind CSS | Tailwind 4 browser build, meant for prototypes. Needs a recent WebView/Chrome. |
+| PWA | Service worker and manifest. Offline use needs `localhost` or HTTPS, not a plain Wi-Fi address. |
+| SQLite WASM | Official SQLite build; data is kept in the browser's local storage, shared by pages on the same port. |
+| Flask, Bottle, HTMX | Turn on the Python backend. |
+
+To update the bundled libraries, change the versions in `tools/update_template_libs.sh` and run it. Each library's licence is copied next to it.
 
 ## Security
 - CORS is off by default, so other websites open on the phone cannot read your servers.
@@ -48,7 +63,7 @@ The UI is a web app (`app/src/main/assets/web`); the engine is native Kotlin. Th
 }
 ```
 
-## Python backend (Flask / WSGI)
+## Python backend (Flask / Bottle / WSGI)
 Turn on **Python backend** in a server's options. Serverkit runs `app.py` (or `main.py`, `server.py`, `wsgi.py`) from the folder, in-process, through [Chaquopy](https://chaquo.com/chaquopy/). The app must expose a WSGI callable named `app` (or `application`, or a `create_app()` function):
 
 ```python

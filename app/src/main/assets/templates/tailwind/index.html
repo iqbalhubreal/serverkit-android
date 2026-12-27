@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <link rel="icon" href="data:," />
+  <title>Tailwind Starter</title>
+  <!-- Tailwind's browser build, bundled so it works offline. It generates CSS while the page
+       runs: fine for prototypes; build the CSS with the Tailwind CLI for a real site. -->
+  <script src="lib/tailwind.js"></script>
+  <style type="text/tailwindcss">
+    @theme { --color-brand: #0F766E; }
+  </style>
+</head>
+<body class="bg-slate-100 text-slate-900 dark:bg-slate-900 dark:text-slate-100">
+  <main class="mx-auto max-w-xl space-y-4 p-6">
+    <h1 class="text-3xl font-bold text-brand dark:text-teal-300">Tailwind CSS</h1>
+    <p>Change the classes in <code class="rounded bg-slate-200 px-1.5 dark:bg-slate-700">index.html</code> and save.</p>
+    <div class="grid grid-cols-2 gap-3">
+      <div class="rounded-2xl bg-white p-4 shadow dark:bg-slate-800">Card one</div>
+      <div class="rounded-2xl bg-white p-4 shadow dark:bg-slate-800">Card two</div>
+    </div>
+    <button class="w-full rounded-xl bg-brand px-4 py-3 font-semibold text-white active:scale-95">Button</button>
+  </main>
+</body>
+</html>

@@ -14,7 +14,8 @@ import java.util.zip.ZipInputStream
 /**
  * Helpers for creating local project folders inside app storage:
  * - Importing a .zip archive safely (Zip Slip protected, size/file capped, unwraps single root dir)
- * - Generating ready-to-run starter templates (HTML, WebAssembly, Flask API)
+ * - Generating ready-to-run starter templates: small ones live here as strings, the framework
+ *   templates live in assets/templates/<id>/ with their libraries bundled, so all work offline
  */
 object ProjectTools {
 
@@ -29,6 +30,25 @@ object ProjectTools {
         0x07, 0x07, 0x01, 0x03, 0x61, 0x64, 0x64, 0x00, 0x00,
         0x0a, 0x09, 0x01, 0x07, 0x00, 0x20, 0x00, 0x20, 0x01, 0x6a, 0x0b
     )
+
+    private class Bundled(val label: String, val python: Boolean, val libs: List<String> = emptyList())
+
+    /** Templates stored in assets/templates/<id>/; `libs` are copied from assets/templates/lib/ into lib/. */
+    private val BUNDLED = mapOf(
+        "react" to Bundled("React Starter", false,
+            listOf("react.js", "react.LICENSE.txt", "babel.js", "babel.LICENSE.txt")),
+        "vue" to Bundled("Vue Starter", false, listOf("vue.js", "vue.LICENSE.txt")),
+        "tailwind" to Bundled("Tailwind Starter", false, listOf("tailwind.js", "tailwind.LICENSE.txt")),
+        "pwa" to Bundled("PWA Starter", false),
+        "sqlite" to Bundled("SQLite WASM Starter", false, listOf("sqlite3.mjs", "sqlite3.wasm", "sqlite3.LICENSE.txt")),
+        "htmx" to Bundled("HTMX Starter", true, listOf("htmx.js", "htmx.LICENSE.txt")),
+        "bottle" to Bundled("Bottle Starter", true)
+    )
+
+    private fun copyAsset(context: Context, path: String, target: File) {
+        target.parentFile?.mkdirs()
+        context.assets.open(path).use { input -> target.outputStream().use { input.copyTo(it) } }
+    }
 
     private fun projectDir(context: Context, serverId: String): File =
         File(context.filesDir, "projects/$serverId")
@@ -181,14 +201,19 @@ object ProjectTools {
 
     /** Creates a ready-to-serve starter template and returns (dir, label, enablePython). */
     fun createTemplate(context: Context, serverId: String, templateId: String): Triple<File, String, Boolean> {
-        val (label, python) = when (templateId) {
+        val bundled = BUNDLED[templateId]
+        val (label, python) = if (bundled != null) bundled.label to bundled.python else when (templateId) {
             "html" -> "HTML Starter" to false
             "wasm" -> "WASM Demo" to false
             "flask" -> "Flask API Demo" to true
             else -> throw IllegalArgumentException("Unknown template: $templateId")
         }
         val target = replaceProject(context, serverId) { dir ->
-            when (templateId) {
+            if (bundled != null) {
+                val folder = "templates/$templateId"
+                context.assets.list(folder).orEmpty().forEach { copyAsset(context, "$folder/$it", File(dir, it)) }
+                bundled.libs.forEach { copyAsset(context, "templates/lib/$it", File(dir, "lib/$it")) }
+            } else when (templateId) {
                 "html" -> File(dir, "index.html").writeText(HTML_TEMPLATE, Charsets.UTF_8)
                 "wasm" -> {
                     File(dir, "add.wasm").writeBytes(ADD_WASM)

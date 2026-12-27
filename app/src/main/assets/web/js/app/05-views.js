@@ -38,15 +38,15 @@ function button(label, onclick, cls){
 }
 
 function sourcePanel(s){
-  var template = function(name, id){ return button(name, function(){ Actions.createTemplate(s.id, id); }, 'ghost small'); };
+  var pick = function(name, ic, fn){
+    return h('button', { class: 'btn ghost tile', onclick: function(){ fn(s.id); } }, icon(ic), h('span', { text: name }));
+  };
   return h('div', { class: 'panel' },
-    h('div', { class: 'actions' },
-      h('button', { class: 'btn', onclick: function(){ Actions.pickFolder(s.id); } }, icon('folder'), ' Folder'),
-      h('button', { class: 'btn ghost', onclick: function(){ Actions.pickFiles(s.id); } }, icon('file'), ' Files'),
-      button('ZIP', function(){ Actions.importZip(s.id); })),
-    h('div', { class: 'actions' },
-      h('span', { class: 'meta', text: 'Start from a template:' }),
-      template('HTML', 'html'), template('WASM', 'wasm'), template('Flask', 'flask')),
+    h('div', { class: 'grid3' },
+      pick('Folder', 'folder', Actions.pickFolder),
+      pick('Files', 'file', Actions.pickFiles),
+      pick('ZIP', 'zip', Actions.importZip)),
+    button('New from template', function(){ Overlay.templates(s.id); }, 'ghost wide newtpl'),
     s.root ? h('button', { class: 'link', onclick: function(){ Actions.clearRoot(s.id); } }, 'Clear selection') : null);
 }
 

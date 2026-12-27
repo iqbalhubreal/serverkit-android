@@ -58,9 +58,10 @@ var Actions = {
     Engine.importZip(id).then(function(r){ applyRoot(id, r); }).catch(fail('Could not import ZIP'));
   },
   createTemplate: function(id, tpl){
-    var s = serverById(id); if (!s) return;
-    if (s.hasProject && !confirm(REPLACE_WARNING)) return;
+    var s = serverById(id); if (!s) return false;
+    if (s.hasProject && !confirm(REPLACE_WARNING)) return false;
     Engine.createTemplate(id, tpl).then(function(r){ applyRoot(id, r); }).catch(fail('Could not create template'));
+    return true;
   },
   clearRoot: function(id){
     Engine.clearRoot(id).then(function(){ var s = serverById(id); if (s) { s.root = null; changed(); } }).catch(fail('Could not clear'));

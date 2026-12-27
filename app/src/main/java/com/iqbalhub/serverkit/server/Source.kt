@@ -36,10 +36,10 @@ interface Source {
 }
 
 object Mime {
-    private val textual = setOf("html", "htm", "css", "js", "mjs", "json", "txt", "md", "svg", "xml", "csv", "webmanifest", "map")
+    private val textual = setOf("html", "htm", "css", "js", "mjs", "jsx", "json", "txt", "md", "svg", "xml", "csv", "webmanifest", "map")
     private val known = mapOf(
         "html" to "text/html", "htm" to "text/html", "css" to "text/css",
-        "js" to "text/javascript", "mjs" to "text/javascript", "json" to "application/json",
+        "js" to "text/javascript", "mjs" to "text/javascript", "jsx" to "text/javascript", "json" to "application/json",
         "map" to "application/json", "webmanifest" to "application/manifest+json",
         "wasm" to "application/wasm", "svg" to "image/svg+xml", "ico" to "image/x-icon",
         "txt" to "text/plain", "md" to "text/markdown", "xml" to "application/xml", "csv" to "text/csv",
