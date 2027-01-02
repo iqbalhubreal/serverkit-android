@@ -57,31 +57,12 @@ var Actions = {
     if (s.hasProject && !confirm(REPLACE_WARNING)) return;
     Engine.importZip(id).then(function(r){ applyRoot(id, r); }).catch(fail('Could not import ZIP'));
   },
-  createTemplate: function(id, tpl){
-    var s = serverById(id); if (!s) return false;
-    if (s.hasProject && !confirm(REPLACE_WARNING)) return false;
-    Engine.createTemplate(id, tpl).then(function(r){ applyRoot(id, r); }).catch(fail('Could not create template'));
-    return true;
-  },
   clearRoot: function(id){
     Engine.clearRoot(id).then(function(){ var s = serverById(id); if (s) { s.root = null; changed(); } }).catch(fail('Could not clear'));
   },
   exportProject: function(id){
     Engine.exportProject(id).then(function(r){ if (r.saved) toast('Project saved'); }).catch(fail('Could not export'));
   },
-  exportConfigs: function(){
-    Engine.saveConfigs().then(function(r){ if (r.saved) toast('Server settings saved'); }).catch(fail('Could not export'));
-  },
-  importConfigs: function(){
-    Engine.pickImport().then(function(r){
-      if (r.count < 0) return;
-      S.servers = (r.servers || []).map(hydrate);
-      S.servers.forEach(loadQr);
-      changed();
-      toast('Imported ' + r.count + ' server(s)');
-    }).catch(fail('Invalid config file'));
-  },
-
   // ---- start / stop ----
   toggle: function(id){
     var s = serverById(id); if (!s || s.starting) return;

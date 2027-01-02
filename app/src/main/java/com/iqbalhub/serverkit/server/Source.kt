@@ -41,7 +41,7 @@ object Mime {
         "html" to "text/html", "htm" to "text/html", "css" to "text/css",
         "js" to "text/javascript", "mjs" to "text/javascript", "jsx" to "text/javascript", "json" to "application/json",
         "map" to "application/json", "webmanifest" to "application/manifest+json",
-        "wasm" to "application/wasm", "svg" to "image/svg+xml", "ico" to "image/x-icon",
+        "wasm" to "application/wasm", "glb" to "model/gltf-binary", "gltf" to "model/gltf+json", "svg" to "image/svg+xml", "ico" to "image/x-icon",
         "txt" to "text/plain", "md" to "text/markdown", "xml" to "application/xml", "csv" to "text/csv",
         "png" to "image/png", "jpg" to "image/jpeg", "jpeg" to "image/jpeg", "gif" to "image/gif",
         "webp" to "image/webp", "avif" to "image/avif",
@@ -280,7 +280,7 @@ class FilesSource(
 
 // ---------------------------------------------------------------------------------------------
 
-/** A real directory inside app storage (used for imported ZIP projects and starter templates). */
+/** A real directory inside app storage (used for imported ZIP projects). */
 class LocalDirSource(
     private val baseDir: File,
     override val label: String

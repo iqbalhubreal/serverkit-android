@@ -15,12 +15,12 @@ function renderMain(){
   if (!S.servers.length) {
     kids.push(h('section', { class: 'card center' },
       h('h2', null, 'No servers yet'),
-      h('p', { class: 'muted' }, 'Add a server, then choose a folder, a ZIP or a template. You can run several at once.')));
+      h('p', { class: 'muted' }, 'Add a server, then upload a folder, files or a ZIP. You can run several at once.')));
   }
+  var packagesButton = h('button', { class: 'btn ghost wide', onclick: Overlay.packages }, 'Python packages');
+  if (S.script) kids.unshift(h('button', { class: 'btn ghost wide', onclick: Overlay.output }, (S.script.job ? 'Install output' : 'Script output: ' + S.script.name)));
   kids.push(h('button', { class: 'btn primary wide', onclick: Actions.addServer }, icon('plus'), ' Add server'));
-  kids.push(h('div', { class: 'actions' },
-    h('button', { class: 'btn ghost small', onclick: Actions.exportConfigs }, 'Export settings'),
-    h('button', { class: 'btn ghost small', onclick: Actions.importConfigs }, 'Import settings')));
+  kids.push(packagesButton);
   $('#main').replaceChildren(h('div', { class: 'stack' }, kids));
   renderLogs();
 }
@@ -46,14 +46,13 @@ function sourcePanel(s){
       pick('Folder', 'folder', Actions.pickFolder),
       pick('Files', 'file', Actions.pickFiles),
       pick('ZIP', 'zip', Actions.importZip)),
-    button('New from template', function(){ Overlay.templates(s.id); }, 'ghost wide newtpl'),
     s.root ? h('button', { class: 'link', onclick: function(){ Actions.clearRoot(s.id); } }, 'Clear selection') : null);
 }
 
 function serverCard(s){
   var locked = s.running || s.starting;
   var local = s.root && s.root.type === 'local';
-  var rootMeta = !s.root ? 'Folder, files, ZIP or template' :
+  var rootMeta = !s.root ? 'Folder, files or ZIP' :
     s.root.type === 'files' ? 'Individual files' : local ? 'Saved in the app' : 'Folder';
 
   var head = h('div', { class: 'card-head' },

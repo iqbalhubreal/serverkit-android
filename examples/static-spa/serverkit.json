@@ -1,5 +1,0 @@
-{
-  "spa": true,
-  "headers": { "X-Demo": "serverkit" },
-  "redirects": { "/old": "/about" }
-}

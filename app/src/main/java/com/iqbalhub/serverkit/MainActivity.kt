@@ -9,6 +9,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.widget.FrameLayout
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -77,12 +78,16 @@ class MainActivity : AppCompatActivity(), BridgeHost {
         }
 
         webView = WebView(this)
-        setContentView(webView)
-        // Targeting Android 15 draws edge-to-edge; keep the web UI clear of the system bars and cutouts.
-        ViewCompat.setOnApplyWindowInsetsListener(webView) { v, insets ->
-            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+        // A WebView ignores its own padding, so the padding goes on a frame around it.
+        val frame = FrameLayout(this).apply { addView(webView) }
+        setContentView(frame)
+        // Targeting Android 15 draws edge-to-edge; keep the web UI clear of the system bars,
+        // cutouts and the on-screen keyboard.
+        ViewCompat.setOnApplyWindowInsetsListener(frame) { v, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or
+                WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.ime())
             v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
-            insets
+            WindowInsetsCompat.CONSUMED
         }
 
         bridge = ServerkitBridge(applicationContext, this)

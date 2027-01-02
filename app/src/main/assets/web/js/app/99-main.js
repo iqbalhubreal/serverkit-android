@@ -14,5 +14,9 @@ document.addEventListener('DOMContentLoaded', function(){
   }).catch(function(e){ toast((e && e.message) || 'Could not start'); }).then(function(){
     renderMain();
     if (Engine.ready) Engine.ready();
+    // A script may still be running from before the screen was closed.
+    Engine.scriptStatus(0).then(function(r){
+      if (r && r.name) { S.script = { id: r.id, path: r.path, name: r.name, job: r.job }; changed(); }
+    }).catch(function(){});
   });
 });

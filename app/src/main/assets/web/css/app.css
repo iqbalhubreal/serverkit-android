@@ -1,11 +1,13 @@
 /* Serverkit app UI (shared by web and Android builds) */
 :root{
   --bg:#F3F6F6; --panel:#FFFFFF; --ink:#11171A; --muted:#58666B; --line:#DCE4E5;
+  --syn-keyword:#8B2FC9; --syn-string:#0B7A3E; --syn-number:#B25000; --syn-type:#B4235A; --syn-property:#0B63B5; --syn-name:#7A5D00;
   --accent:#0F766E; --accent-ink:#FFFFFF; --soft:#E3F3F1; --ok:#15803D; --warn:#B45309; --bad:#B91C1C; --r:16px;
 }
 @media (prefers-color-scheme:dark){
   :root{
     --bg:#0D1314; --panel:#151C1E; --ink:#E8EEEF; --muted:#8FA0A4; --line:#243032;
+    --syn-keyword:#D19CFF; --syn-string:#86E1A0; --syn-number:#FFB877; --syn-type:#FF8FB6; --syn-property:#82C4FF; --syn-name:#F2D675;
     --accent:#2DD4BF; --accent-ink:#04201C; --soft:#12302D; --ok:#4ADE80; --warn:#FBBF24; --bad:#F87171;
   }
 }
@@ -122,8 +124,6 @@ p{margin:6px 0}
 .scroll{flex:1;overflow:auto}
 .filerow{display:flex;align-items:center;border-top:1px solid var(--line)}
 .filerow .open{flex:1;min-width:0;display:flex;align-items:center;gap:10px;min-height:52px;border:0;background:none;text-align:left}
-.editor{flex:1;width:100%;resize:none;padding:10px;border:1px solid var(--line);border-radius:12px;background:var(--panel);
-  color:var(--ink);font:13px/1.5 ui-monospace,Menlo,Consolas,monospace;white-space:pre;tab-size:2}
 .pylog{flex:1;overflow:auto;margin:0;padding:10px;border-radius:12px;background:var(--panel);
   font:12px/1.5 ui-monospace,Menlo,Consolas,monospace;white-space:pre-wrap;word-break:break-word}
 
@@ -131,8 +131,25 @@ p{margin:6px 0}
 .grid3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
 .grid3 .btn{padding-left:6px;padding-right:6px}
 .btn.tile{flex-direction:column;gap:4px;min-height:64px;padding-top:10px;padding-bottom:10px}
-.newtpl{margin-top:8px}
-.group{margin:16px 0 6px;font-size:13px;color:var(--muted)}
-.tpl{display:flex;flex-direction:column;align-items:flex-start;width:100%;margin-bottom:8px;padding:10px 14px;
-  border:1px solid var(--line);border-radius:12px;background:var(--panel);text-align:left}
-.panel>.link{margin-top:4px}
+
+/* file manager */
+.tools{display:flex;gap:8px;padding-bottom:8px}
+.tools .btn{flex:1;padding-left:6px;padding-right:6px;white-space:nowrap}
+.more{font-size:22px;font-weight:700}
+.actions-list .btn{display:flex;justify-content:center;margin-bottom:8px}
+.actions-list p{overflow-wrap:anywhere}
+.preview img{display:block;max-width:100%;max-height:40vh;margin:0 auto;border-radius:12px;background:var(--panel)}
+
+/* script output */
+.runrow{display:flex;gap:8px;padding-top:8px}
+.runfield{flex:1;min-width:0;min-height:48px;padding:0 12px;border:1px solid var(--line);border-radius:12px;background:var(--panel);color:inherit;font:inherit}
+.btn[hidden]{display:none}
+.runrow[hidden]{display:none}
+.pkg{display:flex;flex-direction:column;min-width:0;padding:6px 0}
+
+/* code editor */
+.editorhost{flex:1;min-height:0;overflow:hidden;border:1px solid var(--line);border-radius:12px;background:var(--panel)}
+.editorhost .cm-editor{height:100%}
+.keys{flex:none;display:flex;gap:6px;overflow-x:auto;padding-top:8px}
+.keys button{flex:none;min-width:40px;min-height:40px;padding:0 10px;border:1px solid var(--line);border-radius:10px;
+  background:var(--panel);font:16px ui-monospace,Menlo,Consolas,monospace}

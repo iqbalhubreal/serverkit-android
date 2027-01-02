@@ -1,6 +1,6 @@
 # Serverkit (Android)
 
-Run local web servers from your phone to test web things. Pick a folder, import a ZIP, or create a starter template, press Start, and open the page in the **in-app browser** — a tall (97%) rounded sheet that slides up from the bottom, with one tab per running server.
+Run local web servers from your phone to test web things. Pick a folder or import a ZIP, press Start, and open the page in the **in-app browser** — a tall (97%) rounded sheet that slides up from the bottom, with one tab per running server.
 
 The UI is a web app (`app/src/main/assets/web`); the engine is native Kotlin. The web UI talks to Kotlin through a single bridge (`ServerkitNative.call`) — the same pattern as Toolkit and Sharekit. The matching web demo lives in the `serverkit` repo.
 
@@ -14,32 +14,29 @@ The UI is a web app (`app/src/main/assets/web`); the engine is native Kotlin. Th
   - Collapsible per-tab **JS Console drawer** (`All` / `Errors` / `Warn` filters, error badge, timestamps, `file:line`, and `Clear`).
 - **Static & modern web:** Range requests, `index.html`, folder listings, CORS, SPA fallback, live reload, and **Cross-Origin Isolation (COOP/COEP)** toggle for `SharedArrayBuffer` and multi-threaded WebAssembly. `.wasm`, `.mjs`, `.webmanifest`, `.map`, and modern image/font MIME types are mapped out of the box.
 - **Per-folder `serverkit.json`:** Optional config file inside any served folder for custom `headers`, `redirects` (`301`/`302`/`307`/`308`), extra `mimeTypes`, and overrides for `cors`, `spa`, and `coi`.
-- **ZIP import & starter templates:**
-  - **Import ZIP** safely extracts `.zip` archives into app storage (Zip Slip protected, unwraps single top-level wrapper folders).
-  - One-tap **starter templates** that work offline: HTML, React, Vue, Tailwind CSS, PWA, SQLite WASM, a WASM demo, Flask, Bottle and HTMX (with Flask). See [Starter templates](#starter-templates).
-- **Config export / import:** Back up and restore your server list as JSON via the clipboard.
+- **Upload your own project:** pick a folder or files, or **Import ZIP** (Zip Slip protected, unwraps a single top-level folder). No starter templates are included.
 - Optional Wi-Fi sharing (off by default) with a QR code and a PIN for other devices.
 - Foreground service keeps servers alive with the screen off (with wake and Wi-Fi locks while sharing); notification has "Stop all".
-- Built-in file editor and ZIP export for templates and imported ZIPs.
+- Built-in file manager, code editor (CodeMirror: syntax colours, line numbers, find and replace, undo, symbol keys; rebuild with `tools/update_editor.sh`) and ZIP export for imported ZIPs: import images, models and videos (up to 500 MB each), make folders, rename, move, replace, preview images, save a file to the phone. Projects with a Python backend are still limited to 200 MB in total.
 - Request log with error filter and details, and a Python log screen.
 - In-app browser: file uploads, downloads, fullscreen video, desktop layout. Closing it keeps your tabs.
 - A server that is still starting can be cancelled.
 - Dotfiles (except `/.well-known/`), `serverkit.json`, and Python source/bytecode files are never served.
 
-## Starter templates
+## What the app does not build
 
-Tap **Choose/Change → New from template**. The framework templates live in `app/src/main/assets/templates/<id>/`, and their libraries are bundled from `templates/lib/`, so nothing is downloaded at run time.
+Files are served exactly as uploaded. There is no Node.js or npm, so a project that needs a build step (React JSX with `import`s, Vite, Next.js, Svelte, TypeScript) must be built on a computer first; upload the output folder (usually `dist/` or `build/`).
 
-| Template | What to know |
-|---|---|
-| React | React 19; JSX is compiled in the browser by Babel. No `import`s or bundler. |
-| Vue | Vue 3 global build, templates written in the HTML. |
-| Tailwind CSS | Tailwind 4 browser build, meant for prototypes. Needs a recent WebView/Chrome. |
-| PWA | Service worker and manifest. Offline use needs `localhost` or HTTPS, not a plain Wi-Fi address. |
-| SQLite WASM | Official SQLite build; data is kept in the browser's local storage, shared by pages on the same port. |
-| Flask, Bottle, HTMX | Turn on the Python backend. |
+## Running Python scripts
 
-To update the bundled libraries, change the versions in `tools/update_template_libs.sh` and run it. Each library's licence is copied next to it.
+Open **Edit files**, tap a `.py` file, then **Run**. No web server is needed. The output screen shows `print()` and errors, answers `input()`, takes command-line arguments and has a **Stop** button. A script keeps running (with a notification) after you leave the screen. One script runs at a time.
+
+- Included packages: Flask, NumPy 1.26, Pillow 11, packaging, certifi and their dependencies. Add others with **Python packages** on the main screen.
+- The installer only takes ready-made builds (pure-Python wheels, and Android wheels from PyPI or [Chaquopy's repository](https://chaquo.com/pypi-13.1/)). It compiles nothing. FastAPI needs the older line: `fastapi<0.100 pydantic<2 uvicorn`, started from a script with `uvicorn.run(app)`; the server's Python backend itself is WSGI only.
+- There is no `ffmpeg` command. Use `serverkit_ffmpeg.run([...])`.
+- Not available: desktop windows (tkinter, pygame) and `multiprocessing`.
+- **Stop** takes effect when a long native call (a big NumPy operation, a network read) returns.
+- Android may still end a long job if the phone is short of memory or restricts background apps.
 
 ## Security
 - CORS is off by default, so other websites open on the phone cannot read your servers.
@@ -63,7 +60,7 @@ To update the bundled libraries, change the versions in `tools/update_template_l
 }
 ```
 
-## Python backend (Flask / Bottle / WSGI)
+## Python backend (Flask / WSGI)
 Turn on **Python backend** in a server's options. Serverkit runs `app.py` (or `main.py`, `server.py`, `wsgi.py`) from the folder, in-process, through [Chaquopy](https://chaquo.com/chaquopy/). The app must expose a WSGI callable named `app` (or `application`, or a `create_app()` function):
 
 ```python
@@ -79,9 +76,8 @@ def hello(): return jsonify(msg="hi")
 - Editing a file in the folder reloads the app on the next request.
 - The working folder is the app's copy of your folder. With several Python servers running, the last one started sets it.
 - Python needs real paths, so the folder is copied into app storage (limit 5000 files / 200 MB; `.git`, `node_modules`, `venv` skipped). A persisted sync manifest ensures files removed while Serverkit was closed are cleaned up on next start, while files your app creates or changes (SQLite databases, uploads) survive re-syncs.
-- Flask is bundled. Other packages: pure-Python ones can go in a `vendor/` (or `site-packages/`) folder next to `app.py`; anything with C extensions must be added to `chaquopy { pip { install(...) } }` in `app/build.gradle.kts` and the APK rebuilt. There is no `pip install` on the phone.
+- Flask is bundled. Other packages: install them from **Python packages** on the main screen, or put pure-Python ones in a `vendor/` (or `site-packages/`) folder next to `app.py`; anything with C extensions must be added to `chaquopy { pip { install(...) } }` in `app/build.gradle.kts` and the APK rebuilt. There is no `pip install` on the phone.
 - Put `app.run(...)` under `if __name__ == "__main__":`; it must not run on import.
-- Try it with `examples/flask-demo` or the built-in **Flask** starter template.
 
 ## Native FFmpeg bridge
 
@@ -107,7 +103,7 @@ Optional environment variables:
 - `tools/check_16kb.py` checks native libraries for 16 KB page support (CI runs it).
 
 ## Bridge methods
-`app.info`, `app.ready`, `server.add|save|remove|pickFolder|pickFiles|importZip|createTemplate|clearRoot|start|cancelStart|stop|clearLog`, `config.export|import|save|pickImport`, `project.list|read|write|delete|export`, `python.logs|clearLogs`, `browser.open`, `qr.make`, `system.copy`, `system.open`. Events pushed to the UI: `request`, `status`, `error`.
+`app.info`, `app.ready`, `server.add|save|remove|pickFolder|pickFiles|importZip|clearRoot|start|cancelStart|stop|clearLog`, `pip.list|install|remove`, `project.list|read|write|delete|export|folders|preview|mkdir|move|import|replace|saveFile`, `python.logs|clearLogs`, `script.start|status|input|stop`, `browser.open`, `qr.make`, `system.copy`, `system.open`. Events pushed to the UI: `request`, `status`, `error`.
 
 ## Limits
 - Ports below 1024 are not possible on Android without root.

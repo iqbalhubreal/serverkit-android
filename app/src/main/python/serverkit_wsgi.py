@@ -17,6 +17,7 @@ import json
 import os
 import sys
 import tempfile
+import threading
 import traceback
 
 _apps = {}
@@ -26,6 +27,7 @@ _log = collections.deque(maxlen=500)
 
 _EXTRA_PATHS = ("vendor", "site-packages", "libs")
 SPILL_BYTES = 1024 * 1024
+script_active = False      # set by serverkit_run while a script is running
 
 
 class _Tee(io.TextIOBase):
@@ -45,6 +47,9 @@ class _Tee(io.TextIOBase):
         return True
 
     def write(self, text):
+        run = getattr(threading.current_thread(), "_sk_run", None)
+        if run is not None:                     # a script: show it on its output screen
+            return run.write(text)
         if self.stream is not None:
             self.stream.write(text)
         lines = (self.partial + text).split("\n")
@@ -104,7 +109,9 @@ def load(key, folder, entry, obj_name):
     importlib.invalidate_caches()
     # So open("data.json") and sqlite3.connect("app.db") work. The working folder belongs to the
     # whole process: with several Python servers, the one loaded last wins.
-    os.chdir(folder)
+    # ...but never pull the folder out from under a running script.
+    if not script_active:
+        os.chdir(folder)
 
     path = os.path.join(folder, entry)
     name = "serverkit_app_" + key

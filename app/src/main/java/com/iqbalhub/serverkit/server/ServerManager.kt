@@ -120,7 +120,8 @@ class ServerManager private constructor(private val context: Context) {
         }
         uploadDir.deleteRecursively()
         File(context.cacheDir, "python-tmp").deleteRecursively()
-        ServerService.onStopAll = { stopAll() }
+        ServerService.onStopAll = { ScriptRunner.stop(); stopAll() }
+        ScriptRunner.onChange = { refreshService() }
     }
 
     // ------------------------------------------------------------------ queries
@@ -245,10 +246,10 @@ class ServerManager private constructor(private val context: Context) {
 
     fun projectDir(id: String) = File(context.filesDir, "projects/$id")
 
-    /** The folder of an app-storage project (template or ZIP), which the built-in editor can change. */
+    /** The folder of an app-storage project (ZIP import), which the built-in editor can change. */
     @Synchronized
     fun localRoot(id: String): File = configs[id]?.takeIf { it.rootType == "local" }?.localPath?.let { File(it) }
-        ?.takeIf { it.isDirectory } ?: throw IllegalStateException("Only templates and imported ZIPs can be edited here.")
+        ?.takeIf { it.isDirectory } ?: throw IllegalStateException("Only imported ZIPs can be edited here.")
 
     /** Turns Python mode on or off to match what was just chosen. */
     private fun detectPython(c: ServerConfig) {
@@ -296,41 +297,6 @@ class ServerManager private constructor(private val context: Context) {
         val c = editable(id)
         c.rootType = null; c.rootName = ""; c.treeUri = null; c.fileUris = emptyList(); c.localPath = null
         persist()
-    }
-
-    // ------------------------------------------------------------------ export / import
-
-    @Synchronized
-    fun exportConfigs(): String {
-        val arr = JSONArray()
-        configs.values.forEach { arr.put(it.toStorageJson().apply { remove("pin") }) }
-        return JSONObject().put("app", "serverkit").put("version", 1).put("servers", arr).toString(2)
-    }
-
-    @Synchronized
-    fun importConfigs(rawJson: String): Int {
-        val trimmed = rawJson.trim()
-        val arr = if (trimmed.startsWith("[")) {
-            JSONArray(trimmed)
-        } else {
-            val o = JSONObject(trimmed)
-            o.optJSONArray("servers") ?: throw IllegalArgumentException("Config JSON must contain a 'servers' array.")
-        }
-        var count = 0
-        for (i in 0 until arr.length()) {
-            val o = arr.optJSONObject(i) ?: continue
-            val c = ServerConfig.fromStorageJson(o)
-            if (running.containsKey(c.id) || !c.id.matches(Regex("[A-Za-z0-9-]{1,36}"))) continue
-            // A pasted config must not point a server at the app's private settings.
-            val projects = File(context.filesDir, "projects").canonicalPath + File.separator
-            if (c.rootType == "local" && c.localPath?.let { File(it).canonicalPath.startsWith(projects) } != true) {
-                c.rootType = null; c.rootName = ""; c.localPath = null
-            }
-            configs[c.id] = c        // same id = same server: replace instead of duplicating
-            count++
-        }
-        if (count > 0) persist()
-        return count
     }
 
     private fun editable(id: String): ServerConfig {
@@ -443,14 +409,18 @@ class ServerManager private constructor(private val context: Context) {
     // ------------------------------------------------------------------ helpers
 
     private fun refreshService() {
-        if (running.isEmpty()) {
+        val script = ScriptRunner.runningName
+        if (running.isEmpty() && script == null) {
             ServerService.stop(context)
-        } else {
-            val ports = running.values.map { it.port }.sorted().joinToString(", ")
-            val n = running.size
-            val shared = running.keys.any { configs[it]?.lan == true }
-            ServerService.update(context, if (n == 1) "Serving on port $ports" else "$n servers on ports $ports", shared)
+            return
         }
+        val ports = running.values.map { it.port }.sorted().joinToString(", ")
+        val n = running.size
+        val servers = when (n) { 0 -> null; 1 -> "Serving on port $ports"; else -> "$n servers on ports $ports" }
+        val text = listOfNotNull(servers, script?.let { "Running $it" }).joinToString(" \u00b7 ")
+        // Stay awake for other devices, and so a long script is not paused with the screen off.
+        val awake = script != null || running.keys.any { configs[it]?.lan == true }
+        ServerService.update(context, text, awake)
     }
 
     private fun buildSource(c: ServerConfig): Source? = when (c.rootType) {

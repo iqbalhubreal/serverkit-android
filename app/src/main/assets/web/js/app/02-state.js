@@ -6,7 +6,8 @@
 //               running, actualPort, urls:[{label,url}], log:[]} plus view state (expanded, picking, ...)
 var S = {
   servers: [],
-  overlay: null        // file browser, editor or Python log; see 06-overlay.js
+  overlay: null,       // file browser, editor, script output or Python log; see 06-overlay.js
+  script: null         // the last script that was run: {id, path, name, args}
 };
 
 function serverById(id){

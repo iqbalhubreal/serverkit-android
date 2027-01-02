@@ -9,7 +9,12 @@ chaquopy {
         version = "3.13"            // 3.13 wheels are built for 16 KB page devices
         pip {
             install("flask")        // bundled so Flask apps work out of the box; add more pure-Python packages here
-            install("bottle")
+            // For scripts that draw images or render video. Pinned to versions Chaquopy has Android builds of.
+            install("numpy==1.26.2")
+            install("pillow==11.0.0")
+            // Used by serverkit_pip.py to install packages on the phone.
+            install("packaging")
+            install("certifi")
         }
     }
 }

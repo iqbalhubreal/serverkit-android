@@ -12,6 +12,7 @@ import com.google.zxing.qrcode.QRCodeWriter
 import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
 import com.iqbalhub.serverkit.server.ProjectTools
 import com.iqbalhub.serverkit.server.PythonBackend
+import com.iqbalhub.serverkit.server.ScriptRunner
 import com.iqbalhub.serverkit.server.ServerManager
 import com.iqbalhub.serverkit.server.TreeSource
 import kotlinx.coroutines.CoroutineScope
@@ -128,44 +129,78 @@ class ServerkitBridge(private val context: Context, private val host: BridgeHost
                     }
                 }
             }
-            "server.createTemplate" -> {
-                val sid = args.optString("id")
-                val tpl = args.optString("template")
-                val (dir, label, enablePython) = ProjectTools.createTemplate(context, sid, tpl)
-                resolve(id, manager.setRootLocal(sid, dir, label, enablePython))
-            }
             "server.clearRoot" -> { manager.clearRoot(args.optString("id")); resolve(id, ok()) }
 
-            "config.export" -> resolve(id, JSONObject().put("json", manager.exportConfigs()))
-            "config.import" -> {
-                val count = manager.importConfigs(args.optString("json"))
-                resolve(id, JSONObject().put("count", count).put("servers", manager.list()))
+            "script.start" -> {
+                val path = args.optString("path")
+                val file = ProjectTools.existingFile(root(args), path)
+                require(file.extension.equals("py", ignoreCase = true)) { "Only .py files can be run" }
+                host.requestNotificationPermission()
+                ScriptRunner.start(context, args.optString("id"), path, file, args.optString("args"))
+                resolve(id, ok())
             }
+            "script.status" -> resolve(id, ScriptRunner.status(args.optInt("from")))
+            "script.input" -> { ScriptRunner.send(args.optString("text")); resolve(id, ok()) }
+            "script.stop" -> { ScriptRunner.stop(); resolve(id, ok()) }
 
-            "config.save" -> saveTo(id, "serverkit-config.json", "application/json") { out ->
-                out.write(manager.exportConfigs().toByteArray(Charsets.UTF_8))
+            "pip.list" -> resolve(id, ScriptRunner.packages(context))
+            "pip.install" -> {
+                val spec = args.optString("spec").trim()
+                require(spec.isNotEmpty()) { "Type a package name" }
+                host.requestNotificationPermission()
+                ScriptRunner.installPackages(context, spec)
+                resolve(id, ok())
             }
-            "config.pickImport" -> host.pickDocument(arrayOf("application/json", "text/plain", "application/octet-stream")) { uri ->
-                if (uri == null) { resolve(id, JSONObject().put("count", -1)); return@pickDocument }
-                scope.launch {
-                    try {
-                        val raw = context.contentResolver.openInputStream(uri)?.use { input ->
-                            val bytes = input.readBytes()
-                            require(bytes.size <= 1_000_000) { "That file is too large to be a config." }
-                            bytes.toString(Charsets.UTF_8)
-                        } ?: throw IllegalStateException("Could not read the file")
-                        val count = manager.importConfigs(raw)
-                        resolve(id, JSONObject().put("count", count).put("servers", manager.list()))
-                    } catch (t: Throwable) {
-                        reject(id, t.message ?: "Invalid config file")
-                    }
-                }
-            }
+            "pip.remove" -> { ScriptRunner.removePackage(context, args.optString("name")); resolve(id, ok()) }
 
             "project.list" -> resolve(id, JSONObject().put("items", ProjectTools.list(root(args), args.optString("path"))))
             "project.read" -> resolve(id, JSONObject().put("text", ProjectTools.read(root(args), args.optString("path"))))
             "project.write" -> { ProjectTools.write(root(args), args.optString("path"), args.optString("text")); resolve(id, ok()) }
             "project.delete" -> { ProjectTools.delete(root(args), args.optString("path")); resolve(id, ok()) }
+            "project.folders" -> resolve(id, JSONObject().put("folders", ProjectTools.folders(root(args))))
+            "project.preview" -> resolve(id, JSONObject().put("url", ProjectTools.preview(root(args), args.optString("path")) ?: JSONObject.NULL))
+            "project.mkdir" -> { ProjectTools.makeFolder(root(args), args.optString("path")); resolve(id, ok()) }
+            "project.move" -> { ProjectTools.move(root(args), args.optString("path"), args.optString("to")); resolve(id, ok()) }
+            "project.import" -> {
+                val dir = ProjectTools.folder(root(args), args.optString("path"))
+                host.pickFiles { uris ->
+                    if (uris.isEmpty()) { resolve(id, JSONObject().put("count", 0)); return@pickFiles }
+                    host.runJs("toast('Copying…')")
+                    scope.launch {
+                        var count = 0
+                        try {
+                            uris.forEach { uri ->
+                                openPicked(uri).use { ProjectTools.importFile(dir, ProjectTools.displayName(context, uri), it, context.cacheDir) }
+                                count++
+                            }
+                            resolve(id, JSONObject().put("count", count))
+                        } catch (t: Throwable) {
+                            val added = if (count > 0) " ($count of ${uris.size} added)" else ""
+                            reject(id, (t.message ?: "Could not import the file") + added)
+                        }
+                    }
+                }
+            }
+            "project.replace" -> {
+                val dir = root(args)
+                val path = args.optString("path")
+                ProjectTools.existingFile(dir, path)
+                host.pickDocument(arrayOf("*/*")) { uri ->
+                    if (uri == null) { resolve(id, JSONObject().put("replaced", false)); return@pickDocument }
+                    scope.launch {
+                        try {
+                            openPicked(uri).use { ProjectTools.replaceFile(dir, path, it, context.cacheDir) }
+                            resolve(id, JSONObject().put("replaced", true))
+                        } catch (t: Throwable) {
+                            reject(id, t.message ?: "Could not replace the file")
+                        }
+                    }
+                }
+            }
+            "project.saveFile" -> {
+                val file = ProjectTools.existingFile(root(args), args.optString("path"))
+                saveTo(id, file.name, "application/octet-stream") { out -> file.inputStream().use { it.copyTo(out) } }
+            }
             "project.export" -> {
                 val dir = root(args)
                 saveTo(id, "${dir.name}.zip", "application/zip") { out -> ProjectTools.exportZip(dir, out) }
@@ -222,6 +257,9 @@ class ServerkitBridge(private val context: Context, private val host: BridgeHost
     private fun ok() = JSONObject().put("ok", true)
 
     private fun root(args: JSONObject) = manager.localRoot(args.optString("id"))
+
+    private fun openPicked(uri: Uri) = context.contentResolver.openInputStream(uri)
+        ?: throw IllegalStateException("Could not read the selected file")
 
     /** Asks where to save, then writes there. Resolves with saved=false if the picker was cancelled. */
     private fun saveTo(id: String, name: String, mime: String, write: (java.io.OutputStream) -> Unit) {

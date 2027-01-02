@@ -4,7 +4,6 @@ import android.content.Context
 import com.chaquo.python.PyException
 import com.chaquo.python.PyObject
 import com.chaquo.python.Python
-import com.chaquo.python.android.AndroidPlatform
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.Closeable
@@ -55,7 +54,7 @@ class PythonBackend(
             old.renameTo(dir)
             oldManifest.renameTo(manifestFile)
         }
-        if (!Python.isStarted()) Python.start(AndroidPlatform(context))
+        ScriptRunner.python(context)
         entry = ENTRIES.firstOrNull { source.resolve(listOf(it))?.isDir == false }
             ?: throw IllegalStateException("Python mode needs app.py (or main.py, server.py, wsgi.py) in the folder.")
         loadManifest()

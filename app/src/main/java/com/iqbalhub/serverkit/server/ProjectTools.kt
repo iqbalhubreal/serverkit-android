@@ -6,6 +6,8 @@ import android.provider.OpenableColumns
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.InputStream
+import java.util.Base64
 import java.io.OutputStream
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
@@ -14,41 +16,12 @@ import java.util.zip.ZipInputStream
 /**
  * Helpers for creating local project folders inside app storage:
  * - Importing a .zip archive safely (Zip Slip protected, size/file capped, unwraps single root dir)
- * - Generating ready-to-run starter templates: small ones live here as strings, the framework
- *   templates live in assets/templates/<id>/ with their libraries bundled, so all work offline
+ * - The file manager's operations on those folders
  */
 object ProjectTools {
 
     private const val MAX_FILES = 5000
     private const val MAX_BYTES = 200L * 1024 * 1024
-
-    // Minimal valid WebAssembly module exporting add(i32, i32) -> i32 (41 bytes)
-    private val ADD_WASM = byteArrayOf(
-        0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
-        0x01, 0x07, 0x01, 0x60, 0x02, 0x7f, 0x7f, 0x01, 0x7f,
-        0x03, 0x02, 0x01, 0x00,
-        0x07, 0x07, 0x01, 0x03, 0x61, 0x64, 0x64, 0x00, 0x00,
-        0x0a, 0x09, 0x01, 0x07, 0x00, 0x20, 0x00, 0x20, 0x01, 0x6a, 0x0b
-    )
-
-    private class Bundled(val label: String, val python: Boolean, val libs: List<String> = emptyList())
-
-    /** Templates stored in assets/templates/<id>/; `libs` are copied from assets/templates/lib/ into lib/. */
-    private val BUNDLED = mapOf(
-        "react" to Bundled("React Starter", false,
-            listOf("react.js", "react.LICENSE.txt", "babel.js", "babel.LICENSE.txt")),
-        "vue" to Bundled("Vue Starter", false, listOf("vue.js", "vue.LICENSE.txt")),
-        "tailwind" to Bundled("Tailwind Starter", false, listOf("tailwind.js", "tailwind.LICENSE.txt")),
-        "pwa" to Bundled("PWA Starter", false),
-        "sqlite" to Bundled("SQLite WASM Starter", false, listOf("sqlite3.mjs", "sqlite3.wasm", "sqlite3.LICENSE.txt")),
-        "htmx" to Bundled("HTMX Starter", true, listOf("htmx.js", "htmx.LICENSE.txt")),
-        "bottle" to Bundled("Bottle Starter", true)
-    )
-
-    private fun copyAsset(context: Context, path: String, target: File) {
-        target.parentFile?.mkdirs()
-        context.assets.open(path).use { input -> target.outputStream().use { input.copyTo(it) } }
-    }
 
     private fun projectDir(context: Context, serverId: String): File =
         File(context.filesDir, "projects/$serverId")
@@ -113,6 +86,115 @@ object ProjectTools {
         file.writeText(text, Charsets.UTF_8)
     }
 
+    // ------------------------------------------------------------------ file manager
+
+    private const val MAX_IMPORT_BYTES = 500L * 1024 * 1024
+    private const val MAX_PREVIEW_BYTES = 4L * 1024 * 1024
+    private val PREVIEW_TYPES = mapOf(
+        "png" to "image/png", "jpg" to "image/jpeg", "jpeg" to "image/jpeg", "gif" to "image/gif",
+        "webp" to "image/webp", "bmp" to "image/bmp", "ico" to "image/x-icon", "svg" to "image/svg+xml"
+    )
+
+    private fun validName(name: String): Boolean =
+        name.isNotBlank() && name != "." && name != ".." && name.length <= 200 &&
+            name.none { it == '/' || it == '\\' || it < ' ' }
+
+    /** Turns a name reported by another app into a safe file name. */
+    private fun cleanName(raw: String): String {
+        val name = raw.substringAfterLast('/').substringAfterLast('\\').filter { it >= ' ' }.trim().takeLast(200)
+        return if (validName(name)) name else "file"
+    }
+
+    /** "cat.png", then "cat (2).png", ... so importing never overwrites anything. */
+    private fun unusedName(dir: File, name: String): File {
+        var file = File(dir, name)
+        val dot = name.lastIndexOf('.')
+        val stem = if (dot > 0) name.substring(0, dot) else name
+        val ext = if (dot > 0) name.substring(dot) else ""
+        var n = 2
+        while (file.exists()) file = File(dir, "$stem (${n++})$ext")
+        return file
+    }
+
+    /** Copies to a temporary file first, so a failed or cancelled copy leaves the project untouched. */
+    private fun copyInto(target: File, input: InputStream, tmpDir: File) {
+        val tmp = File.createTempFile("import", ".part", tmpDir)
+        try {
+            tmp.outputStream().use { out ->
+                val buf = ByteArray(64 * 1024)
+                var total = 0L
+                while (true) {
+                    val n = input.read(buf)
+                    if (n < 0) break
+                    total += n
+                    require(total <= MAX_IMPORT_BYTES) { "That file is over ${MAX_IMPORT_BYTES / 1048576} MB." }
+                    out.write(buf, 0, n)
+                }
+            }
+            if (!tmp.renameTo(target)) tmp.copyTo(target, overwrite = true)
+        } finally {
+            tmp.delete()
+        }
+    }
+
+    fun folder(root: File, rel: String): File =
+        inside(root, rel).also { require(it.isDirectory) { "Folder not found" } }
+
+    fun existingFile(root: File, rel: String): File =
+        inside(root, rel).also { require(it.isFile) { "File not found" } }
+
+    /** Adds a file to the folder and returns the name it was saved under. */
+    fun importFile(dir: File, displayName: String, input: InputStream, tmpDir: File): String {
+        val target = unusedName(dir, cleanName(displayName))
+        copyInto(target, input, tmpDir)
+        return target.name
+    }
+
+    /** Gives an existing file new contents and keeps its name, so links to it still work. */
+    fun replaceFile(root: File, rel: String, input: InputStream, tmpDir: File) =
+        copyInto(existingFile(root, rel), input, tmpDir)
+
+    fun makeFolder(root: File, rel: String) {
+        val dir = inside(root, rel)
+        require(validName(rel.substringAfterLast('/'))) { "That name is not allowed" }
+        require(!dir.exists()) { "Something with that name already exists" }
+        require(dir.mkdirs()) { "Could not create the folder" }
+    }
+
+    /** Renames or moves a file or folder. Never overwrites. */
+    fun move(root: File, from: String, to: String) {
+        val source = inside(root, from)
+        val target = inside(root, to)
+        require(source.exists() && source.canonicalPath != root.canonicalPath) { "File not found" }
+        require(validName(to.substringAfterLast('/'))) { "That name is not allowed" }
+        require(!target.canonicalPath.startsWith(source.canonicalPath + File.separator)) { "A folder cannot go inside itself" }
+        require(!target.exists()) { "Something with that name already exists there" }
+        require(target.parentFile?.isDirectory == true) { "Folder not found" }
+        require(source.renameTo(target)) { "Could not move it" }
+    }
+
+    /** Every folder in the project as a relative path; "" is the top. */
+    fun folders(root: File): JSONArray {
+        val out = JSONArray()
+        root.walkTopDown().filter { it.isDirectory }.take(500)
+            .map { it.relativeTo(root).invariantSeparatorsPath }.sorted().forEach { out.put(it) }
+        return out
+    }
+
+    /** A data: URL for showing an image in the app, or null if it is not a small image. */
+    fun preview(root: File, rel: String): String? {
+        val file = existingFile(root, rel)
+        val type = PREVIEW_TYPES[file.extension.lowercase()] ?: return null
+        if (file.length() > MAX_PREVIEW_BYTES) return null
+        return "data:$type;base64," + Base64.getEncoder().encodeToString(file.readBytes())
+    }
+
+    fun displayName(context: Context, uri: Uri): String = runCatching {
+        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+            if (c.moveToFirst()) c.getString(0) else null
+        }
+    }.getOrNull() ?: uri.lastPathSegment ?: "file"
+
     fun delete(root: File, rel: String) {
         val file = inside(root, rel)
         require(file.canonicalPath != root.canonicalPath) { "Bad file path" }
@@ -121,10 +203,16 @@ object ProjectTools {
 
     fun exportZip(root: File, out: OutputStream) {
         ZipOutputStream(out).use { zip ->
-            root.walkTopDown().filter { it.isFile }.forEach { file ->
-                zip.putNextEntry(ZipEntry(file.relativeTo(root).invariantSeparatorsPath))
-                file.inputStream().use { it.copyTo(zip) }
-                zip.closeEntry()
+            root.walkTopDown().filter { it != root }.forEach { file ->
+                val path = file.relativeTo(root).invariantSeparatorsPath
+                if (file.isFile) {
+                    zip.putNextEntry(ZipEntry(path))
+                    file.inputStream().use { it.copyTo(zip) }
+                    zip.closeEntry()
+                } else if (file.list().isNullOrEmpty()) {
+                    zip.putNextEntry(ZipEntry("$path/"))      // keep empty folders
+                    zip.closeEntry()
+                }
             }
         }
     }
@@ -198,176 +286,4 @@ object ProjectTools {
         }.getOrNull() ?: "Imported ZIP"
         return raw.removeSuffix(".zip").ifBlank { "Imported ZIP" }
     }
-
-    /** Creates a ready-to-serve starter template and returns (dir, label, enablePython). */
-    fun createTemplate(context: Context, serverId: String, templateId: String): Triple<File, String, Boolean> {
-        val bundled = BUNDLED[templateId]
-        val (label, python) = if (bundled != null) bundled.label to bundled.python else when (templateId) {
-            "html" -> "HTML Starter" to false
-            "wasm" -> "WASM Demo" to false
-            "flask" -> "Flask API Demo" to true
-            else -> throw IllegalArgumentException("Unknown template: $templateId")
-        }
-        val target = replaceProject(context, serverId) { dir ->
-            if (bundled != null) {
-                val folder = "templates/$templateId"
-                context.assets.list(folder).orEmpty().forEach { copyAsset(context, "$folder/$it", File(dir, it)) }
-                bundled.libs.forEach { copyAsset(context, "templates/lib/$it", File(dir, "lib/$it")) }
-            } else when (templateId) {
-                "html" -> File(dir, "index.html").writeText(HTML_TEMPLATE, Charsets.UTF_8)
-                "wasm" -> {
-                    File(dir, "add.wasm").writeBytes(ADD_WASM)
-                    File(dir, "serverkit.json").writeText("{\n  \"coi\": true\n}\n", Charsets.UTF_8)
-                    File(dir, "index.html").writeText(WASM_TEMPLATE, Charsets.UTF_8)
-                }
-                else -> {
-                    File(dir, "app.py").writeText(FLASK_APP_TEMPLATE, Charsets.UTF_8)
-                    File(dir, "index.html").writeText(FLASK_HTML_TEMPLATE, Charsets.UTF_8)
-                }
-            }
-        }
-        return Triple(target, label, python)
-    }
-
-    private const val HTML_TEMPLATE = """<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <link rel="icon" href="data:," />
-  <title>Serverkit HTML Starter</title>
-  <style>
-    :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
-    body { margin: 0; padding: 28px; max-width: 680px; line-height: 1.5; }
-    .card { padding: 20px; border-radius: 14px; border: 1px solid #8884; margin-top: 16px; }
-    button { background: #0F766E; color: #fff; border: 0; padding: 10px 16px; border-radius: 10px; font-weight: 600; cursor: pointer; }
-  </style>
-</head>
-<body>
-  <h1>Serverkit HTML Starter</h1>
-  <p>Tap <b>Edit files</b> in Serverkit, change this page and save to see live reload.</p>
-  <div class="card">
-    <p id="clock">Loading clock…</p>
-    <button id="btn">Clicked 0 times</button>
-  </div>
-  <script>
-    let count = 0;
-    const btn = document.getElementById('btn');
-    btn.onclick = () => { count++; btn.textContent = 'Clicked ' + count + ' times'; console.log('Button click:', count); };
-    const tick = () => document.getElementById('clock').textContent = 'Local time: ' + new Date().toLocaleTimeString();
-    tick(); setInterval(tick, 1000);
-  </script>
-</body>
-</html>
-"""
-
-    private const val WASM_TEMPLATE = """<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <link rel="icon" href="data:," />
-  <title>Serverkit WASM Demo</title>
-  <style>
-    :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
-    body { margin: 0; padding: 28px; max-width: 680px; line-height: 1.5; }
-    .card { padding: 20px; border-radius: 14px; border: 1px solid #8884; margin-top: 16px; display: grid; gap: 12px; }
-    .row { display: flex; gap: 8px; align-items: center; }
-    input { width: 84px; padding: 8px 10px; border-radius: 8px; border: 1px solid #8886; font-size: 16px; }
-    button { background: #0F766E; color: #fff; border: 0; padding: 9px 14px; border-radius: 10px; font-weight: 600; cursor: pointer; }
-    code { padding: 2px 6px; border-radius: 6px; background: #8882; }
-  </style>
-</head>
-<body>
-  <h1>WebAssembly Demo</h1>
-  <p>Running <code>add.wasm</code> via <code>WebAssembly.instantiateStreaming</code>.</p>
-  <div class="card">
-    <div>Cross-origin isolated (<code>SharedArrayBuffer</code>): <strong id="coi">checking…</strong></div>
-    <div class="row">
-      <input id="a" type="number" value="19" />
-      <span>+</span>
-      <input id="b" type="number" value="23" />
-      <button id="calc">Compute</button>
-    </div>
-    <div id="out">Loading WASM module…</div>
-  </div>
-  <script>
-    document.getElementById('coi').textContent = window.crossOriginIsolated ? 'Enabled ✓' : 'Disabled';
-    WebAssembly.instantiateStreaming(fetch('/add.wasm'))
-      .then(({ instance }) => {
-        const add = instance.exports.add;
-        const run = () => {
-          const a = parseInt(document.getElementById('a').value, 10) || 0;
-          const b = parseInt(document.getElementById('b').value, 10) || 0;
-          const r = add(a, b);
-          document.getElementById('out').textContent = 'WASM result: ' + a + ' + ' + b + ' = ' + r;
-          console.log('add.wasm:', a, '+', b, '=', r);
-        };
-        document.getElementById('calc').onclick = run;
-        run();
-      })
-      .catch(err => {
-        console.error(err);
-        document.getElementById('out').textContent = 'Error: ' + err.message;
-      });
-  </script>
-</body>
-</html>
-"""
-
-    private const val FLASK_APP_TEMPLATE = """from flask import Flask, jsonify, request
-import sys
-
-app = Flask(__name__)
-
-@app.get("/api/hello")
-def hello():
-    return jsonify(msg="Hello from Flask inside Serverkit!", python=sys.version.split()[0])
-
-@app.post("/api/echo")
-def echo():
-    return jsonify(received=request.get_json(silent=True) or {})
-
-if __name__ == "__main__":
-    app.run(port=5000)
-"""
-
-    private const val FLASK_HTML_TEMPLATE = """<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <link rel="icon" href="data:," />
-  <title>Serverkit Flask Demo</title>
-  <style>
-    :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
-    body { margin: 0; padding: 28px; max-width: 680px; line-height: 1.5; }
-    button { background: #0F766E; color: #fff; border: 0; padding: 10px 16px; border-radius: 10px; font-weight: 600; cursor: pointer; margin-right: 8px; }
-    pre { padding: 14px; border-radius: 10px; background: #8882; overflow-x: auto; }
-  </style>
-</head>
-<body>
-  <h1>Flask API Demo</h1>
-  <p>Both this page and <code>/api/*</code> live on the same origin.</p>
-  <button id="hello">GET /api/hello</button>
-  <button id="echo">POST /api/echo</button>
-  <pre id="out">Tap a button to call Flask.</pre>
-  <script>
-    const out = document.getElementById('out');
-    document.getElementById('hello').onclick = async () => {
-      const r = await fetch('/api/hello');
-      out.textContent = JSON.stringify(await r.json(), null, 2);
-    };
-    document.getElementById('echo').onclick = async () => {
-      const r = await fetch('/api/echo', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ from: 'Serverkit browser', ts: Date.now() })
-      });
-      out.textContent = JSON.stringify(await r.json(), null, 2);
-    };
-  </script>
-</body>
-</html>
-"""
 }
